@@ -25,4 +25,17 @@ object CardoDevices {
             .putString(KEY_LAST_NAME, name)
             .apply()
     }
+
+    private const val KEY_MEMBER_NAME = "member_name_"
+
+    /** Names of group members the headset has reported, kept so they still show when a rider is out of range. */
+    fun memberName(context: Context, address: String): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_MEMBER_NAME + address.uppercase(), null)
+
+    fun saveMemberNames(context: Context, names: Map<String, String>) {
+        if (names.isEmpty()) return
+        val edit = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        names.forEach { (address, name) -> edit.putString(KEY_MEMBER_NAME + address.uppercase(), name) }
+        edit.apply()
+    }
 }

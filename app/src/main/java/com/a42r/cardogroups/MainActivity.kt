@@ -12,7 +12,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -123,6 +125,50 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         binding.joinGroup.isEnabled = idle
         binding.addRiders.isEnabled = idle && connected && group.groupRole == GroupRole.MASTER
         renderPairing()
+        renderMembers()
+    }
+
+    /** Lists the group's members under the buttons, with names where the headset has reported them. */
+    private fun renderMembers() {
+        val s = service
+        val roster = if (s != null && s.isLinkConnected) {
+            GroupRoster.build(group, s.target?.address, s.targetName, s::cachedMemberName)
+        } else {
+            Roster(emptyList(), 0)
+        }
+        val show = roster.rows.isNotEmpty() || roster.unreported > 0
+        binding.membersTitle.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+        binding.membersScroll.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+        binding.members.removeAllViews()
+        if (!show) return
+        binding.membersTitle.text = getString(R.string.members_title, group.groupSize ?: roster.rows.size)
+        roster.rows.forEach { binding.members.addView(memberRow(it)) }
+        if (roster.unreported > 0) {
+            binding.members.addView(TextView(this).apply {
+                text = getString(R.string.members_unreported, roster.unreported)
+                setPadding(0, 12, 0, 12)
+            })
+        }
+    }
+
+    private fun memberRow(row: RosterRow): android.view.View {
+        val tags = listOfNotNull(
+            getString(R.string.member_you).takeIf { row.isYou },
+            getString(R.string.member_leader).takeIf { row.isLeader },
+        )
+        val title = (row.name ?: getString(R.string.member_unnamed)) + if (tags.isEmpty()) "" else "  ·  ${tags.joinToString(", ")}"
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 12, 0, 12)
+            addView(TextView(context).apply {
+                text = title
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
+            })
+            addView(TextView(context).apply {
+                text = row.address
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+            })
+        }
     }
 
     /** A modal explains what the headset is doing while it pairs, and goes away when the headset reports idle. */

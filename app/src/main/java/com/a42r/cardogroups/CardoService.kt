@@ -324,15 +324,20 @@ class CardoService : Service() {
         log("← ${CaipPackets.hex(bytes)}")
         val next = CaipDecoder.decodeAll(groupState, bytes)
         if (next != groupState) {
+            val before = groupState
             val name = next.friendlyName
-            if (name != null && name != groupState.friendlyName) adoptHeadsetName(name)
+            if (name != null && name != before.friendlyName) adoptHeadsetName(name)
             groupState = next
+            if (next.names != before.names) CardoDevices.saveMemberNames(this, next.names)
             log("Group: ${next.role}, node ${next.nodeId}, size ${next.groupSize}, members ${next.members.size}, names ${next.names}")
             main.post { listeners.forEach { it.onGroup(next) } }
         }
     }
 
     /** The headset reported its own name (or was renamed): remember it as the display name. */
+    /** A member's name from an earlier session, if the headset ever reported it. */
+    fun cachedMemberName(address: String): String? = CardoDevices.memberName(this, address)
+
     private fun adoptHeadsetName(name: String) {
         log("Headset name: $name")
         targetName = name

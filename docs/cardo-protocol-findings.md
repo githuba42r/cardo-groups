@@ -1,4 +1,4 @@
-# Cardo Connect 9.1: group-creation protocol findings
+# Cardo Connect 9.1: group-control protocol findings
 
 Source: `Cardo Connect.apk` (`com.cardo.smartset`, versionName 9.1, build 1833), decompiled with jadx 1.5.7
 to `~/src/AndroidStudioProjects/cardo_decompiled/` (outside this repo; derived from Cardo's code, do not commit).
@@ -6,68 +6,81 @@ to `~/src/AndroidStudioProjects/cardo_decompiled/` (outside this repo; derived f
 Caveat: the APK is signed with the generic AOSP test certificate, so it was probably re-signed by a mirror.
 Fine for reading the code; do not install it as the "real" app.
 
-**Status: everything below is read from decompiled code. Nothing has been tested against a headset.**
+**Status:** code reading plus live tests against a PACKTALK EDGE (`PT EDGE`, `00:0A:9B:99:54:33`) from a Samsung S25.
+Verified live: BLE connect and LE-only bonding, subscribe, Start group, Stop, and the group-info / member-list replies.
+Not yet tested live: Join, Add riders, a rider actually joining (needs a second headset).
 
-## Two ways groups work in the app
+## Two kinds of group in the stock app
 
-| | Bluetooth DMC grouping | Cloud intercom groups |
+- **Bluetooth DMC grouping**: headset-to-headset mesh set up by the headset itself. The app only sends a few control
+  packets to your own headset. No account needed. **This app uses it.**
+- **Cloud intercom groups**: account-based (`IntercomGroupsApi`, `v1.1/groups/...`), VoIP. Not used.
+
+## Transport: BLE only
+
+The app deliberately avoids classic Bluetooth so it never touches the call/media profiles (the headset is paired to a
+separate MotoEye for calls and audio).
+
+- Service `CD007F83-8B0B-11E6-AE22-56B6B6499611` (advertised), write characteristic `CD007F81` (props 0x08),
+  notify characteristic `CD007F82` (props 0x30). Enable notifications via the CCCD. MTU 64.
+- The Edge advertises connectable, public address, name `PT EDGE`, manufacturer data 0xA106. It was seen advertising only
+  while not connected to the phone's audio; it may advertise only when it has a free connection slot (unconfirmed).
+- Control writes need an encrypted link. Android pairs automatically on the ATT insufficient-authentication error
+  (GATT status 5 or 15). The app does not call `createBond`. Pairing this way gives an **LE-only bond**: no A2DP/HFP, and
+  the Edge does not become the active audio device. Pairing from Android Settings creates a dual-mode bond that does.
+- RFCOMM was tried and dropped. Channel 12 on the Edge is the hands-free profile (`AT+BRSF`), not CAIP, and SDP UUIDs
+  `CD007F80`/`CD007F83` are not needed over BLE. `RfcommTransport` is kept but unwired.
+- Cardo devices are recognised by MAC prefix, as the stock app does: `00:0A:9B`, `00:02:5B`, `F8:23:87`.
+
+## Outbound packets (CAIP64)
+
+Control packet: `[0x30][eventHi][eventLo][extraLen][extra...]`. After connecting send the subscribe packet `22 F1 FF 80`.
+
+| Action | Event | Bytes |
 |---|---|---|
-| What it is | Headset-to-headset mesh group, set up by the headset itself | Account-based groups (name, image, invite links), joined over VoIP |
-| App's role | Sends a few control packets to *your* headset | Calls Cardo's REST API (`IntercomGroupsApi`, `v1.1/groups/...`) |
-| Auth | None | Cardo login and tokens required (not yet investigated) |
-| Screens in the stock app | `mvp/quick_access/intercom/dmc/*` | `mvp/intercom_new/screen/group/create/*` (name, image, invite, done) |
+| Join a group (become member) | 0x2100 | `30 21 00 00` |
+| Start a group (become leader) | 0x2101 | `30 21 01 00` |
+| Delete group | 0x2102 | `30 21 02 00` |
+| Cancel/close grouping | 0x2103 | `30 21 03 00` |
+| Add riders (leader only) | 0x2104 | `30 21 04 00` |
 
-**Recommendation: build the simplified app on DMC grouping.** It needs no account, no cloud and no API reverse
-engineering, and it is the minimum "create group / add rider" flow. Cloud groups can come later if wanted.
+Older CAIP9 headsets use opcode `0x20` with payload `00 D1 00` (start) / `00 D0 00` (join). Not supported.
 
-## Transport
+## Inbound frames
 
-- Classic Bluetooth RFCOMM, service UUID `CD007F80-8B0B-11E6-AE22-56B6B6499611` ("CAIP64"). Older units use the generic
-  SPP-style UUIDs in `com.cardo.bluetooth.BluetoothService` (`fa87c0d0-afac-11de-8a39-0800200c9a66`, `0000fd01-...`).
-- BLE alternative (`caip64_bluetooth/ble/UUIDService`): service `CD007F80-...`, write characteristic `CD007F81-...`,
-  read/notify characteristic `CD007F82-...`.
-- Inbound framing (`ConnectedThread.checkForMultipleMessages`): `[opcode][len][payload × len][1 extra byte]`, and one read
-  can hold several messages.
+Frames are `[opcode][payload]` with **no length byte**, and several can arrive in one notification. The app splits them
+with a per-opcode length table (see `CaipDecoder.FRAME_LENGTHS`). Opcodes seen: 0x22 subscribe response, 0x51, 0x5F, 0x60
+group header, 0x63 group event, 0x64, 0x65, 0x67, 0x68, 0x69, 0xC1, 0xD5 group info, 0xD7 member list, 0xD8 member
+info, 0xD9 remote member state, 0xDA.
 
-## Packets (CAIP64, newer headsets)
+- **0x63 group event**: one byte. Role = `(b & 0xC0) >> 6` (0 idle, 1 member, 2 leader); event = `b & 0x3F`
+  (0 idle, 1 start, 2 pass, 3 new member, 4 rejected, 5 full).
+  - `63 81` = leader, start (reply to Start group).
+  - `63 80` = leader role with idle event (reply to Stop). Pairing is over; treat it as not pairing.
+  - `63 00` = idle.
+- **0xD5 group info** (19 bytes): `[1..4]` call id, `[5..8]` capabilities, `[9..14]` creator address (LSB first),
+  `[15]` 3x channel, `[16]` 2x channel, `[17]` this headset's node id, `[18]` group size.
+- **Role from the stored group**: node 0 is the creator, so it is the leader; other nodes are members; size <= 1 is no group.
+- **0xD7 member list**: `[1]` seq, `[2]` total, `[3]` count in this packet, then 7 bytes per member (6-byte address
+  LSB first plus an id). Only the first 7 of 9 members have been seen so far.
+- **0xD8 member info**: `[5..10]` address, `[11]` name length, `[12..]` name. Only the headset's own name has been seen.
 
-Outbound control packet: `[0x30][event_hi][event_lo][extra_len][extra...]` (`BluetoothPacketControl`; opcode `0x30` = `CAIP_CONTROL`).
+## Behaviour notes
 
-| Action | Class | Event | Bytes |
-|---|---|---|---|
-| Start a group (this headset becomes master) | `DMCStartMaster` | 8449 = 0x2101 | `30 21 01 00` |
-| Join a group (this headset becomes member) | `DMCStartMember` | 8448 = 0x2100 | `30 21 00 00` |
-| Add more riders to an existing group | `DMCAddMoreRiders` | 8452 = 0x2104 | `30 21 04 00` |
-| Cancel grouping mode | `DMCCancelGrouping` | 8451 = 0x2103 | `30 21 03 00` |
-| Delete group | `Event_Grouping_Delete` | 8450 = 0x2102 | `30 21 02 00` |
+- Add riders succeeds only on the leader (confirmed from the stock code's `AddMoreRidersDMCOperation`).
+- Starting a group and stopping before anyone joins leaves the stored group unchanged.
+- The pairing between headsets happens over the radio; riders must be near each other.
 
-Related opcodes: `CAIP_DMC_GROUP_INFO` (0xD5), `CAIP_DMC_GROUP_DELETE` (0xD6), `CAIP_DMC_GROUP_MEMBER_LIST`,
-`CAIP_SRVC_GROUP_HEADER` (0x60) for group state pushed by the headset. The headset needs a service subscription
-(`SubscribeToServices`) before it reports state.
+## App behaviour
 
-## Packets (CAIP9, older headsets)
+Single screen, three icon-only buttons (Start, Add riders, Join). Add riders is greyed unless the stored role is leader.
+While the headset is pairing all three are disabled and a modal explains what is happening (leader: new group created,
+waiting for riders; member: trying to join). The modal has a Stop button that sends the cancel packet. A foreground
+service remembers the last headset, scans for it over BLE and reconnects with a 3 s to 30 s backoff.
 
-`DMCStartMaster`: opcode `0x20`, payload `00 D1 00`. `DMCJoinGroup`: opcode `0x20`, payload `00 D0 00`.
+## Open items
 
-## What "create a group and add a member" looks like
-
-From `DMCPairOperation` / `AddMoreRidersDMCOperation`:
-
-1. Connect to the headset and subscribe to services.
-2. Phone A: send start-master. Success is when the headset reports `GroupingStatus.MASTER`.
-3. Phone B (new rider): send start-member. Success is when it reports `GroupingStatus.MEMBER`.
-4. More riders: send add-riders on the master, then start-member on the new headset.
-
-The pairing between headsets happens over the radio. The app only puts each headset into the right mode, so riders must be
-physically near each other.
-
-## Open questions
-
-- Which headset model(s) and firmware? That decides CAIP9 vs CAIP64 and RFCOMM vs BLE.
-- Does the headset require the app to have a prior bond/handshake? Not seen in the code, but untested.
-- How the stock app sets the group name/header (`SendGroupHeader` / `SendGroupMember`) is not yet read; likely optional.
-
-## Next steps
-
-1. Confirm headset model; try the three packets from a small test app and log what the headset reports back.
-2. If it works, build the one-screen app: Start group / Join group / Add riders.
+- Test Join and Add riders with a second headset; see whether the stored group changes when a rider really joins.
+- Fetch the remaining 2 members of the list and resolve member names.
+- Confirm the Edge does not reconnect classic audio to the phone over time.
+- Confirm whether the Edge advertises only when it has a free slot.

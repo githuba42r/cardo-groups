@@ -44,6 +44,10 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
         binding.back.setOnClickListener { finish() }
         binding.nameInput.setOnFocusChangeListener { _, focused -> if (focused) nameEdited = true }
         binding.saveName.setOnClickListener { saveName() }
+        binding.saveModel.setOnClickListener {
+            service?.setModel(binding.modelInput.text?.toString().orEmpty())
+            Toast.makeText(this, R.string.model_saved, Toast.LENGTH_SHORT).show()
+        }
         bindService(Intent(this, CardoService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
     }
 
@@ -56,6 +60,7 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
 
     private fun showCurrentName() {
         if (!nameEdited) binding.nameInput.setText(service?.targetName.orEmpty())
+        if (binding.modelInput.text.isNullOrEmpty()) binding.modelInput.setText(service?.model.orEmpty())
     }
 
     private fun saveName() {

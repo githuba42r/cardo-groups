@@ -47,4 +47,29 @@ object CardoDevices {
     fun setAutoReconnect(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_AUTO_RECONNECT, enabled).apply()
     }
+
+    private const val KEY_MODEL = "model_"
+
+    fun model(context: Context, address: String): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_MODEL + address.uppercase(), null)
+
+    fun clearModel(context: Context, address: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_MODEL + address.uppercase()).apply()
+    }
+
+    fun saveModel(context: Context, address: String, model: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_MODEL + address.uppercase(), model).apply()
+    }
+
+    private const val KEY_CUSTOM_NAME = "custom_name_"
+
+    /** A name the user gave a rider, kept against the rider's Bluetooth address. It wins over anything the headset reports. */
+    fun customMemberName(context: Context, address: String): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CUSTOM_NAME + address.uppercase(), null)
+
+    fun saveCustomMemberName(context: Context, address: String, name: String) {
+        val edit = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        if (name.isBlank()) edit.remove(KEY_CUSTOM_NAME + address.uppercase()) else edit.putString(KEY_CUSTOM_NAME + address.uppercase(), name.trim())
+        edit.apply()
+    }
 }

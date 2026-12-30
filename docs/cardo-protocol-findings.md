@@ -16,7 +16,13 @@ Not yet tested live: Join, Add riders, a rider actually joining (needs a second 
   packets to your own headset. No account needed. **This app uses it.**
 - **Cloud intercom groups**: account-based (`IntercomGroupsApi`, `v1.1/groups/...`), VoIP. Not used.
 
-## Transport: BLE only
+## Transport: classic RFCOMM when the phone already has a classic link, otherwise BLE
+
+If the headset already has an A2DP or hands-free link to the phone, the app opens an RFCOMM socket by service UUID
+`CD007F80` and uses that (**verified live**: connected in about 0.5 s, same frames as BLE, no extra audio connection). When
+there is no classic link, as when the headset is on another device, it uses BLE and never opens call or media profiles.
+
+## BLE details
 
 The app deliberately avoids classic Bluetooth so it never touches the call/media profiles (the headset is paired to a
 separate MotoEye for calls and audio).

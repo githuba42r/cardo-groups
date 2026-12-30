@@ -3,9 +3,13 @@ package com.a42r.cardogroups
 import android.bluetooth.BluetoothDevice
 import java.io.IOException
 
-/** Connects over the first transport that works, then subscribes to the headset's status services. */
+/**
+ * Connects over the first transport that works, then subscribes to the headset's status services. [classic] is only
+ * tried when the headset already has a classic link to the phone, so using it adds no audio profile connection.
+ */
 class CardoConnection(
-    private val transports: List<CardoTransport>,
+    private val ble: CardoTransport,
+    private val classic: CardoTransport,
     private val onLog: (String) -> Unit,
 ) {
     @Volatile private var active: CardoTransport? = null
@@ -15,7 +19,8 @@ class CardoConnection(
 
     /** Blocks until connected; returns the transport name used. */
     @Synchronized
-    fun connect(device: BluetoothDevice): String {
+    fun connect(device: BluetoothDevice, classicLinkUp: Boolean = false): String {
+        val transports = if (classicLinkUp) listOf(classic, ble) else listOf(ble)
         active?.takeIf { it.isConnected }?.let { return it.name }
         var lastError: IOException? = null
         for (t in transports) {
@@ -44,7 +49,8 @@ class CardoConnection(
 
     @Synchronized
     fun close() {
-        transports.forEach { it.close() }
+        classic.close()
+        ble.close()
         active = null
     }
 }

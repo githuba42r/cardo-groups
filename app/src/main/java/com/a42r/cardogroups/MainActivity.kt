@@ -13,7 +13,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.widget.LinearLayout
-import android.widget.PopupMenu
+import android.view.View
+import android.view.ViewGroup
+import android.widget.PopupWindow
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +25,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.a42r.cardogroups.databinding.ActivityMainBinding
+import com.a42r.cardogroups.databinding.PopupMenuBinding
 
 @SuppressLint("MissingPermission")
 class MainActivity : AppCompatActivity(), CardoService.Listener {
@@ -70,24 +73,14 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         binding.addRiders.setOnClickListener { send(CaipPackets.addRiders, "Adding riders: ask them to tap Join") }
         binding.joinGroup.setOnClickListener { send(CaipPackets.joinGroup, "Joining: waiting for the group leader") }
         binding.switchGroup.setOnClickListener { showGroupPicker() }
-        binding.menu.setOnClickListener { view ->
-            PopupMenu(this, view).apply {
-                menuInflater.inflate(R.menu.menu_main, menu)
-                menu.findItem(R.id.menu_auto_reconnect).isChecked = service?.autoReconnect ?: true
-                setOnMenuItemClickListener {
-                    when (it.itemId) {
-                        R.id.menu_auto_reconnect -> service?.setAutoReconnect(!it.isChecked)
-                        R.id.menu_change -> showHeadsetChooser()
-                        R.id.menu_settings -> startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
-                        R.id.menu_help -> showHelp()
-                        R.id.menu_log -> startActivity(Intent(this@MainActivity, LogActivity::class.java))
-                    }
-                    true
-                }
-            }.show()
-        }
+        binding.menu.setOnClickListener { showMenu(it) }
 
         if (hasBluetoothPermission()) startAndBind() else permissionRequest.launch(requestedPermissions())
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshHeadsetName()
     }
 
     override fun onDestroy() {
@@ -136,13 +129,13 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     private fun renderMembers() {
         val s = service
         val roster = if (s != null && s.isLinkConnected) {
-            GroupRoster.build(group, s.target?.address, s.targetName, s::cachedMemberName)
+            GroupRoster.build(group, s.target?.address, s.targetName, s::customMemberName, s::cachedMemberName)
         } else {
             Roster(emptyList(), 0)
         }
         val show = roster.rows.isNotEmpty() || roster.unreported > 0
-        binding.membersTitle.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
-        binding.membersScroll.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+        binding.membersTitle.visibility = if (show) View.VISIBLE else View.GONE
+        binding.membersScroll.visibility = if (show) View.VISIBLE else View.GONE
         binding.members.removeAllViews()
         if (!show) return
         binding.membersTitle.text = getString(R.string.members_title, group.groupSize ?: roster.rows.size)
@@ -155,24 +148,41 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         }
     }
 
-    private fun memberRow(row: RosterRow): android.view.View {
+    private fun memberRow(row: RosterRow): View {
         val tags = listOfNotNull(
             getString(R.string.member_you).takeIf { row.isYou },
             getString(R.string.member_leader).takeIf { row.isLeader },
         )
+        val known = row.name != null
         val title = (row.name ?: getString(R.string.member_unnamed)) + if (tags.isEmpty()) "" else "  ·  ${tags.joinToString(", ")}"
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 12, 0, 12)
-            addView(TextView(context).apply {
-                text = title
-                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
-            })
-            addView(TextView(context).apply {
-                text = row.address
-                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
-            })
+        return TextView(this).apply {
+            text = title
+            setPadding(0, 16, 0, 16)
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
+            // Unknown riders are greyed out; tap one to give them a name, which is kept against their address.
+            if (!known) alpha = 0.5f
+            if (!row.isYou) setOnClickListener { askMemberName(row) }
         }
+    }
+
+    private fun askMemberName(row: RosterRow) {
+        val s = service ?: return
+        val input = android.widget.EditText(this).apply {
+            setText(row.name.orEmpty())
+            setSelection(text.length)
+            hint = getString(R.string.member_name_hint)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(30))
+            setSingleLine()
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.member_name_title)
+            .setView(input, 48, 16, 48, 0)
+            .setPositiveButton(R.string.save) { _, _ ->
+                s.setCustomMemberName(row.address, input.text.toString())
+                renderMembers()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     /** A modal explains what the headset is doing while it pairs, and goes away when the headset reports idle. */
@@ -232,6 +242,25 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     private fun startAndBind() {
         CardoService.start(this)
         bindService(Intent(this, CardoService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
+    }
+
+    /** The hamburger menu. A popup window rather than a PopupMenu, so Auto reconnect can be a switch. */
+    private fun showMenu(anchor: View) {
+        val menu = PopupMenuBinding.inflate(layoutInflater)
+        val popup = PopupWindow(menu.root, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true)
+        popup.elevation = 16f
+        menu.autoSwitch.isChecked = service?.autoReconnect ?: true
+        menu.autoSwitch.setOnCheckedChangeListener { _, checked -> service?.setAutoReconnect(checked) }
+        menu.menuAuto.setOnClickListener { menu.autoSwitch.toggle() }
+        fun item(view: View, action: () -> Unit) = view.setOnClickListener {
+            popup.dismiss()
+            action()
+        }
+        item(menu.menuChange) { showHeadsetChooser() }
+        item(menu.menuSettings) { startActivity(Intent(this, SettingsActivity::class.java)) }
+        item(menu.menuHelp) { showHelp() }
+        item(menu.menuLog) { startActivity(Intent(this, LogActivity::class.java)) }
+        popup.showAsDropDown(anchor)
     }
 
     /** Lists the groups this headset has been in. Tap one to switch to it; press and hold to forget it. */
@@ -295,7 +324,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     }
 
     private fun refreshHeadsetName() {
-        binding.headsetName.text = service?.targetName ?: getString(R.string.no_headset_selected)
+        binding.headsetName.text = service?.headsetTitle ?: getString(R.string.no_headset_selected)
     }
 
     /**

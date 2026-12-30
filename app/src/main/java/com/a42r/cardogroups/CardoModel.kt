@@ -1,0 +1,30 @@
+package com.a42r.cardogroups
+
+/**
+ * Works out a Cardo model from a headset name. Headsets ship named after their model ("PT EDGE", "PT SLIM"), but the
+ * name can be changed, so a model once recognised is remembered per headset (see [CardoDevices.model]).
+ */
+object CardoModel {
+    private val FAMILY = Regex("^(PT|PACKTALK|FREECOM|SPIRIT)\\s+(.+)$", RegexOption.IGNORE_CASE)
+
+    /** "PT EDGE" gives "PT Edge", "PACKTALK BOLD" gives "PT Bold", "FREECOM 4X" gives "Freecom 4X"; null if not a model name. */
+    fun parse(name: String?): String? {
+        val match = FAMILY.matchEntire(name?.trim() ?: return null) ?: return null
+        val family = when (match.groupValues[1].uppercase()) {
+            "PT", "PACKTALK" -> "PT"
+            else -> match.groupValues[1].lowercase().replaceFirstChar { it.uppercase() }
+        }
+        val rest = match.groupValues[2].split(Regex("\\s+")).joinToString(" ") { word ->
+            if (word.any { it.isDigit() }) word.uppercase() else word.lowercase().replaceFirstChar { it.uppercase() }
+        }
+        return "$family $rest"
+    }
+
+    /** "PT Edge: PhilG", or just the model when the headset still carries its factory name. */
+    fun title(model: String?, name: String?): String? = when {
+        name.isNullOrEmpty() -> model
+        model == null -> name
+        parse(name) == model -> model
+        else -> "$model: $name"
+    }
+}

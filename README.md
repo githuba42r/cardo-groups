@@ -22,7 +22,7 @@ waiting for riders to join" or "Joining a group"). The modal has a Stop button t
 - The Bluetooth log (every packet sent and received) is under the menu at the top left.
 - If no headset is saved, shows a list of nearby and paired devices to choose from (Cardo devices first).
 - Status line shows the connection and the headset's role, for example "Connected (BLE) · Group leader of 3".
-- **BLE only.** It never opens classic call or media profiles, so it does not compete with another device (such as a
+- **BLE, or the existing classic link.** If the headset is already connected to the phone for audio, the app uses that link. Otherwise it uses BLE only and never opens classic call or media profiles, so it does not compete with another device (such as a
   helmet unit) that the headset uses for calls and audio. Pairing happens automatically on the first control write and
   creates an LE-only bond.
 

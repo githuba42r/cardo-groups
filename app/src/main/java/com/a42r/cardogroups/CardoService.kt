@@ -74,6 +74,24 @@ class CardoService : Service() {
 
     @Volatile var targetName: String? = null
         private set
+
+    /** The model and name for the title, such as "PT Edge: PhilG". */
+    val headsetTitle: String?
+        get() = CardoModel.title(target?.let { CardoDevices.model(this, it.address) }, targetName)
+
+    val model: String? get() = target?.let { CardoDevices.model(this, it.address) }
+
+    /** Sets the model by hand, for a headset that was renamed before its model could be read. */
+    fun setModel(model: String) {
+        val address = target?.address ?: return
+        if (model.isBlank()) CardoDevices.clearModel(this, address) else CardoDevices.saveModel(this, address, model.trim())
+    }
+
+    /** Remembers the model if [name] is a factory model name; a renamed headset keeps the model it was first seen with. */
+    private fun learnModel(name: String?) {
+        val address = target?.address ?: return
+        CardoModel.parse(name)?.let { if (CardoDevices.model(this, address) != it) CardoDevices.saveModel(this, address, it) }
+    }
     @Volatile var groupState = GroupState()
         private set
     private var retryDelayMs = RETRY_MIN_MS
@@ -107,7 +125,8 @@ class CardoService : Service() {
         )
         // BLE only: a classic (RFCOMM) link would bring up the phone's audio profiles and steal audio from the MotoEye.
         connection = CardoConnection(
-            transports = listOf(BleTransport(this, ::log, ::onData, ::onLinkClosed)),
+            ble = BleTransport(this, ::log, ::onData, ::onLinkClosed),
+            classic = RfcommTransport(::onData, ::onLinkClosed),
             onLog = ::log,
         )
         scanner = BlePresenceScanner(adapter, ::onHeadsetAdvertising, ::log)
@@ -165,7 +184,7 @@ class CardoService : Service() {
                 if (device == null) throw IOException("No headset selected")
                 if (!connection.isConnected) {
                     setStatus("Connecting…")
-                    connection.connect(device)
+                    connection.connect(device, isClassicLinkUp(device))
                     onConnected()
                 }
                 connection.send(packet)
@@ -216,6 +235,30 @@ class CardoService : Service() {
         }
     }
 
+    /**
+     * True when the headset already has a classic (A2DP or hands-free) link to this phone. A control link over that
+     * adds nothing to the audio setup, and skips BLE. Must not run on the main thread.
+     */
+    private fun isClassicLinkUp(device: BluetoothDevice): Boolean {
+        val up = java.util.concurrent.atomic.AtomicBoolean(false)
+        val profiles = listOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET)
+        val done = java.util.concurrent.CountDownLatch(profiles.size)
+        profiles.forEach { profile ->
+            val asked = adapter.getProfileProxy(this, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(p: Int, proxy: BluetoothProfile) {
+                    if (proxy.connectedDevices.any { it.address == device.address }) up.set(true)
+                    adapter.closeProfileProxy(p, proxy)
+                    done.countDown()
+                }
+
+                override fun onServiceDisconnected(p: Int) = Unit
+            }, profile)
+            if (!asked) done.countDown()
+        }
+        done.await(2, TimeUnit.SECONDS)
+        return up.get()
+    }
+
     private fun restoreTarget() {
         val bonded = adapter.bondedDevices.orEmpty()
         // The saved headset need not be paired: BLE control only needs its address.
@@ -228,6 +271,8 @@ class CardoService : Service() {
     private fun adoptTarget(device: BluetoothDevice, name: String? = device.name) {
         target = device
         targetName = name ?: device.name
+        learnModel(targetName)
+        learnModel(device.name)
         CardoDevices.saveLast(this, device.address, targetName)
         setStatus("Waiting for ${targetName ?: device.address}")
     }
@@ -339,7 +384,7 @@ class CardoService : Service() {
         worker.execute {
             try {
                 setStatus("Connecting…")
-                connection.connect(device)
+                connection.connect(device, isClassicLinkUp(device))
                 retryDelayMs = RETRY_MIN_MS
                 onConnected()
             } catch (e: PairingRequiredException) {
@@ -386,6 +431,8 @@ class CardoService : Service() {
         val next = CaipDecoder.decodeAll(groupState, bytes)
         if (next != groupState) {
             val before = groupState
+            // The member-info frame can still carry the factory name after a rename, which identifies the model.
+            target?.let { next.names[it.address]?.let(::learnModel) }
             val name = next.friendlyName
             if (name != null && name != before.friendlyName) adoptHeadsetName(name)
             groupState = next
@@ -404,11 +451,16 @@ class CardoService : Service() {
 
     /** The headset reported its own name (or was renamed): remember it as the display name. */
     /** A member's name from an earlier session, if the headset ever reported it. */
+    fun customMemberName(address: String): String? = CardoDevices.customMemberName(this, address)
+
+    fun setCustomMemberName(address: String, name: String) = CardoDevices.saveCustomMemberName(this, address, name)
+
     fun cachedMemberName(address: String): String? = CardoDevices.memberName(this, address)
 
     private fun adoptHeadsetName(name: String) {
         log("Headset name: $name")
         targetName = name
+        learnModel(name)
         target?.let { CardoDevices.saveLast(this, it.address, name) }
     }
 

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_popup"
+    android:minWidth="240dp"
+    android:orientation="vertical"
+    android:paddingTop="8dp"
+    android:paddingBottom="8dp">
+
+    <TextView
+        android:id="@+id/menuChange"
+        style="@style/MenuRow"
+        android:text="@string/menu_change" />
+
+    <LinearLayout
+        android:id="@+id/menuAuto"
+        style="@style/MenuRow"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/menu_auto_reconnect"
+            android:textAppearance="?attr/textAppearanceBodyLarge" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/autoSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/menuSettings"
+        style="@style/MenuRow"
+        android:text="@string/menu_settings" />
+
+    <TextView
+        android:id="@+id/menuHelp"
+        style="@style/MenuRow"
+        android:text="@string/menu_help" />
+
+    <TextView
+        android:id="@+id/menuLog"
+        style="@style/MenuRow"
+        android:text="@string/menu_log" />
+</LinearLayout>

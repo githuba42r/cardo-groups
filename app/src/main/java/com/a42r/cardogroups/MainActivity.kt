@@ -1,0 +1,234 @@
+package com.a42r.cardogroups
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.view.View
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.a42r.cardogroups.databinding.ActivityMainBinding
+
+@SuppressLint("MissingPermission")
+class MainActivity : AppCompatActivity(), CardoService.Listener {
+    private lateinit var binding: ActivityMainBinding
+    private var service: CardoService? = null
+    private var chooserShown = false
+    private var statusText = ""
+    private var group = GroupState()
+    private var pairingDialog: AlertDialog? = null
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            val s = (binder as CardoService.LocalBinder).service
+            service = s
+            s.addListener(this@MainActivity)
+            binding.log.text = s.logLines.joinToString("\n", postfix = if (s.logLines.isEmpty()) "" else "\n")
+            group = s.groupState
+            onStatus(s.status)
+            refreshHeadsetName()
+            if (s.target == null && !chooserShown) showHeadsetChooser()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            service = null
+        }
+    }
+
+    private val permissionRequest =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            if (hasBluetoothPermission()) startAndBind() else onStatus(getString(R.string.permission_needed))
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        // Edge-to-edge (targetSdk 36): keep the 16dp layout padding and add the system bar insets on top.
+        val basePadding = binding.root.paddingLeft
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(basePadding + bars.left, basePadding + bars.top, basePadding + bars.right, basePadding + bars.bottom)
+            insets
+        }
+
+        binding.startGroup.setOnClickListener { send(CaipPackets.startGroup, "Group started: ask riders to tap Join") }
+        binding.addRiders.setOnClickListener { send(CaipPackets.addRiders, "Adding riders: ask them to tap Join") }
+        binding.joinGroup.setOnClickListener { send(CaipPackets.joinGroup, "Joining: waiting for the group leader") }
+        binding.changeHeadset.setOnClickListener { showHeadsetChooser() }
+
+        if (hasBluetoothPermission()) startAndBind() else permissionRequest.launch(requestedPermissions())
+    }
+
+    override fun onDestroy() {
+        pairingDialog?.dismiss()
+        pairingDialog = null
+        service?.removeListener(this)
+        if (service != null) unbindService(serviceConnection)
+        service = null
+        super.onDestroy()
+    }
+
+    override fun onStatus(status: String) {
+        statusText = status
+        renderStatus()
+    }
+
+    override fun onGroup(state: GroupState) {
+        group = state
+        renderStatus()
+    }
+
+    /** The headset's group role is shown on the connection status line once it has reported one. */
+    private fun renderStatus() {
+        val size = group.groupSize?.takeIf { it > 1 }?.let { " of $it" }.orEmpty()
+        val role = when (group.role) {
+            GroupRole.MASTER -> getString(R.string.role_leader) + size
+            GroupRole.MEMBER -> getString(R.string.role_member) + size
+            GroupRole.IDLE -> getString(R.string.role_none)
+            GroupRole.UNKNOWN -> null
+        }
+        val connected = service?.isLinkConnected == true
+        binding.status.text = if (role != null && statusText.startsWith("Connected")) "$statusText · $role" else statusText
+        // While the headset is pairing nothing else may be started. Outside pairing, only a group leader can add
+        // riders; the service resets the role to unknown when the link drops.
+        val idle = !group.isPairing
+        binding.startGroup.isEnabled = idle
+        binding.joinGroup.isEnabled = idle
+        binding.addRiders.isEnabled = idle && connected && group.groupRole == GroupRole.MASTER
+        renderPairing()
+    }
+
+    /** A modal explains what the headset is doing while it pairs, and goes away when the headset reports idle. */
+    private fun renderPairing() {
+        if (!group.isPairing) {
+            pairingDialog?.let {
+                it.dismiss()
+                pairingDialog = null
+                Toast.makeText(this, R.string.pairing_finished, Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        val leader = group.pairingRole == GroupRole.MASTER
+        val message = getString(
+            when {
+                leader && group.pairingEvent == PairingEvent.NEW_MEMBER -> R.string.pairing_leader_joined
+                leader -> R.string.pairing_leader_waiting
+                group.pairingEvent == PairingEvent.NEW_MEMBER -> R.string.pairing_member_joined
+                group.pairingEvent == PairingEvent.REJECTED -> R.string.pairing_member_rejected
+                group.pairingEvent == PairingEvent.FULL -> R.string.pairing_member_full
+                else -> R.string.pairing_member_trying
+            },
+        )
+        val dialog = pairingDialog
+        if (dialog != null) {
+            dialog.setMessage(message)
+            return
+        }
+        pairingDialog = AlertDialog.Builder(this)
+            .setTitle(if (leader) R.string.pairing_leader_title else R.string.pairing_member_title)
+            .setMessage(message)
+            .setCancelable(false)
+            .setNegativeButton(R.string.stop_pairing) { _, _ -> send(CaipPackets.cancelGrouping, "Stopped") }
+            .create()
+            .also { it.show() }
+    }
+
+    override fun onLog(line: String) {
+        binding.log.append(line + "\n")
+        binding.logScroll.post { binding.logScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun requestedPermissions(): Array<String> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                Manifest.permission.BLUETOOTH_CONNECT,
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
+        } else {
+            arrayOf(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+
+    private fun hasBluetoothPermission() =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    private fun startAndBind() {
+        CardoService.start(this)
+        bindService(Intent(this, CardoService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
+    }
+
+    private fun refreshHeadsetName() {
+        binding.headsetName.text = service?.targetName ?: getString(R.string.no_headset_selected)
+    }
+
+    /**
+     * Offers headsets found advertising over BLE (paired or not) plus every paired device, Cardo-looking ones first,
+     * so a new model is never stuck and the headset does not need to be paired to this phone beforehand.
+     */
+    private fun showHeadsetChooser() {
+        chooserShown = true
+        val adapter = getSystemService(BluetoothManager::class.java).adapter
+        if (adapter == null) {
+            onStatus(getString(R.string.no_headsets))
+            return
+        }
+        onStatus(getString(R.string.looking_for_headsets))
+        CardoDiscovery(adapter).scan(DISCOVERY_MS) { found ->
+            renderStatus()
+            presentChooser(found, adapter.bondedDevices.orEmpty())
+        }
+    }
+
+    private fun presentChooser(found: List<CardoDiscovery.Found>, bonded: Set<BluetoothDevice>) {
+        data class Choice(val device: BluetoothDevice, val name: String?, val paired: Boolean)
+        val choices = (found.map { Choice(it.device, it.name ?: it.device.name, it.device.bondState == BluetoothDevice.BOND_BONDED) } +
+            bonded.map { Choice(it, it.name, true) })
+            .distinctBy { it.device.address }
+            .sortedWith(compareBy({ !CardoDevices.isCardoAddress(it.device.address) }, { it.name.orEmpty() }))
+        if (choices.isEmpty()) {
+            onStatus(getString(R.string.no_headsets))
+            return
+        }
+        val labels = choices.map { c ->
+            val base = c.name?.takeIf { it.isNotEmpty() } ?: c.device.address
+            val tags = listOfNotNull("Cardo".takeIf { CardoDevices.isCardoAddress(c.device.address) }, "not paired".takeIf { !c.paired })
+            if (tags.isEmpty()) base else "$base  (${tags.joinToString(", ")})"
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.choose_headset)
+            .setItems(labels.toTypedArray()) { _, which ->
+                service?.chooseTarget(choices[which].device, choices[which].name)
+                refreshHeadsetName()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun send(packet: ByteArray, successStatus: String) {
+        val s = service ?: return
+        s.send(packet) { result ->
+            onStatus(result.fold({ successStatus }, { "Failed: ${it.message}" }))
+        }
+    }
+
+    private companion object {
+        const val DISCOVERY_MS = 6_000L
+    }
+}

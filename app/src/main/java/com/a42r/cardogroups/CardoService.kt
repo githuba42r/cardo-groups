@@ -1,0 +1,370 @@
+package com.a42r.cardogroups
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.Manifest
+import android.app.Service
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Binder
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Keeps the headset link warm in the background: remembers the last Cardo, connects when one shows up
+ * on the phone's Bluetooth stack, and reconnects if the link drops while it is still nearby.
+ */
+@SuppressLint("MissingPermission")
+class CardoService : Service() {
+    interface Listener {
+        fun onStatus(status: String)
+        fun onLog(line: String)
+        fun onGroup(state: GroupState)
+    }
+
+    inner class LocalBinder : Binder() {
+        val service: CardoService get() = this@CardoService
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
+    private val listeners = CopyOnWriteArrayList<Listener>()
+    private val connecting = AtomicBoolean(false)
+    private lateinit var connection: CardoConnection
+    private lateinit var adapter: BluetoothAdapter
+    private lateinit var scanner: BlePresenceScanner
+    @Volatile private var lastAttemptMs = 0L
+    /** Set when the user declines pairing, so the phone is not asked again until they act. */
+    @Volatile private var pairingBlocked = false
+    @Volatile private var wasBonding = false
+
+    /** Main-thread only. */
+    val logLines = ArrayDeque<String>()
+
+    @Volatile var status = "Starting…"
+        private set
+    @Volatile var target: BluetoothDevice? = null
+        private set
+    val isLinkConnected: Boolean get() = connection.isConnected
+
+    @Volatile var targetName: String? = null
+        private set
+    @Volatile var groupState = GroupState()
+        private set
+    private var retryDelayMs = RETRY_MIN_MS
+    private val retryConnect = Runnable { requestConnect() }
+
+    private val bluetoothEvents = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+            } ?: return
+            when (intent.action) {
+                BluetoothDevice.ACTION_ACL_CONNECTED -> onDeviceSeen(device)
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> onDeviceGone(device)
+                BluetoothDevice.ACTION_BOND_STATE_CHANGED -> onBondChanged(
+                    device,
+                    intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE),
+                )
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        adapter = getSystemService(BluetoothManager::class.java).adapter
+        createChannel()
+        ServiceCompat.startForeground(
+            this, NOTIFICATION_ID, buildNotification(status), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+        )
+        // BLE only: a classic (RFCOMM) link would bring up the phone's audio profiles and steal audio from the MotoEye.
+        connection = CardoConnection(
+            transports = listOf(BleTransport(this, ::log, ::onData, ::onLinkClosed)),
+            onLog = ::log,
+        )
+        scanner = BlePresenceScanner(adapter, ::onHeadsetAdvertising, ::log)
+        ContextCompat.registerReceiver(
+            this, bluetoothEvents,
+            IntentFilter().apply {
+                addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+                addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        restoreTarget()
+        scanConnectedDevices()
+        requestConnect()
+        updateScan()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+
+    override fun onBind(intent: Intent?): IBinder = LocalBinder()
+
+    override fun onDestroy() {
+        scanner.stop()
+        unregisterReceiver(bluetoothEvents)
+        connection.close()
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    fun addListener(l: Listener) {
+        listeners.add(l)
+    }
+
+    fun removeListener(l: Listener) {
+        listeners.remove(l)
+    }
+
+    /** The user picked this headset by hand: remember it and connect now. */
+    fun chooseTarget(device: BluetoothDevice, name: String? = device.name) {
+        connection.close()
+        pairingBlocked = false
+        adoptTarget(device, name)
+        retryDelayMs = RETRY_MIN_MS
+        requestConnect()
+        updateScan()
+    }
+
+    /** Sends one packet, connecting first if the warm link was lost. [onResult] runs on the main thread. */
+    fun send(packet: ByteArray, onResult: (Result<Unit>) -> Unit) {
+        pairingBlocked = false
+        val device = target
+        worker.execute {
+            val result = runCatching {
+                if (device == null) throw IOException("No headset selected")
+                if (!connection.isConnected) {
+                    setStatus("Connecting…")
+                    connection.connect(device)
+                    onConnected()
+                }
+                connection.send(packet)
+            }
+            main.post { onResult(result) }
+        }
+    }
+
+    private fun restoreTarget() {
+        val bonded = adapter.bondedDevices.orEmpty()
+        // The saved headset need not be paired: BLE control only needs its address.
+        val saved = CardoDevices.lastAddress(this)?.let { runCatching { adapter.getRemoteDevice(it) }.getOrNull() }
+        val device = saved ?: bonded.filter { CardoDevices.isCardoAddress(it.address) }.singleOrNull()
+        if (device != null) adoptTarget(device, CardoDevices.lastName(this).takeIf { saved != null } ?: device.name)
+        else setStatus("No headset selected")
+    }
+
+    private fun adoptTarget(device: BluetoothDevice, name: String? = device.name) {
+        target = device
+        targetName = name ?: device.name
+        CardoDevices.saveLast(this, device.address, targetName)
+        setStatus("Waiting for ${targetName ?: device.address}")
+    }
+
+    /** Same approach as Cardo Connect: ask the A2DP profile which devices are already connected. */
+    private fun scanConnectedDevices() {
+        adapter.getProfileProxy(this, object : BluetoothProfile.ServiceListener {
+            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                proxy.connectedDevices.forEach { main.post { onDeviceSeen(it) } }
+                adapter.closeProfileProxy(profile, proxy)
+            }
+
+            override fun onServiceDisconnected(profile: Int) = Unit
+        }, BluetoothProfile.A2DP)
+    }
+
+    private fun onDeviceSeen(device: BluetoothDevice) {
+        val current = target
+        if (current == null || current.address != device.address) {
+            // A different Cardo appeared; the most recently seen one wins.
+            if (!CardoDevices.isCardoAddress(device.address)) return
+            adoptTarget(device)
+        }
+        retryDelayMs = RETRY_MIN_MS
+        requestConnect()
+    }
+
+    private fun onDeviceGone(device: BluetoothDevice) {
+        if (device.address != target?.address) return
+        connection.close()
+        resetGroup()
+        setStatus("Headset not connected")
+        scheduleRetry()
+        updateScan()
+    }
+
+    private fun onLinkClosed() {
+        resetGroup()
+        setStatus("Disconnected")
+        scheduleRetry()
+        updateScan()
+    }
+
+    private fun onBondChanged(device: BluetoothDevice, state: Int) {
+        if (device.address != target?.address) return
+        when (state) {
+            BluetoothDevice.BOND_BONDING -> {
+                wasBonding = true
+                setStatus("Confirm the pairing request on your phone")
+            }
+            BluetoothDevice.BOND_BONDED -> {
+                wasBonding = false
+                setStatus("Paired")
+                retryDelayMs = RETRY_MIN_MS
+                requestConnect()
+            }
+            BluetoothDevice.BOND_NONE -> if (wasBonding) {
+                wasBonding = false
+                pairingBlocked = true
+                setStatus("Pairing was declined. Tap a button to try again.")
+            }
+        }
+    }
+
+    /** Scan for the headset's advertisements only while we have a headset and no link. */
+    private fun updateScan() {
+        val device = target
+        if (device == null || connection.isConnected || !canScan()) {
+            scanner.stop()
+        } else {
+            scanner.start(device.address)
+        }
+    }
+
+    private fun canScan() =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+
+    /** The headset is advertising, so it can accept a connection: connect now, but not more than once every few seconds. */
+    private fun onHeadsetAdvertising() {
+        val now = System.currentTimeMillis()
+        if (now - lastAttemptMs < ADVERT_RETRY_GAP_MS) return
+        main.post { requestConnect() }
+    }
+
+    /** Tries to connect now; on failure keeps trying with backoff capped at [RETRY_MAX_MS], whether or not Android reports the headset as connected. */
+    private fun requestConnect() {
+        val device = target ?: return
+        if (pairingBlocked || connection.isConnected || !connecting.compareAndSet(false, true)) return
+        lastAttemptMs = System.currentTimeMillis()
+        worker.execute {
+            try {
+                setStatus("Connecting…")
+                connection.connect(device)
+                retryDelayMs = RETRY_MIN_MS
+                onConnected()
+            } catch (e: PairingRequiredException) {
+                // Android starts pairing by itself; onBondChanged reconnects once it completes.
+                setStatus("Confirm the pairing request on your phone")
+            } catch (e: IOException) {
+                setStatus("Not connected: ${e.message}")
+                scheduleRetry()
+            } finally {
+                connecting.set(false)
+            }
+        }
+    }
+
+    private fun scheduleRetry() {
+        val delay = retryDelayMs
+        retryDelayMs = (retryDelayMs * 2).coerceAtMost(RETRY_MAX_MS)
+        main.removeCallbacks(retryConnect)
+        main.postDelayed(retryConnect, delay)
+    }
+
+    private fun onConnected() {
+        resetGroup()
+        setStatus("Connected (${connection.transportName})")
+        updateScan()
+    }
+
+    private fun onData(bytes: ByteArray) {
+        log("← ${CaipPackets.hex(bytes)}")
+        val next = CaipDecoder.decodeAll(groupState, bytes)
+        if (next != groupState) {
+            groupState = next
+            log("Group: ${next.role}, node ${next.nodeId}, size ${next.groupSize}, members ${next.members.size}, names ${next.names}")
+            main.post { listeners.forEach { it.onGroup(next) } }
+        }
+    }
+
+    private fun resetGroup() {
+        groupState = GroupState()
+        main.post { listeners.forEach { it.onGroup(GroupState()) } }
+    }
+
+    private fun log(line: String) {
+        Log.d(TAG, line)
+        main.post {
+            logLines.addLast(line)
+            while (logLines.size > MAX_LOG_LINES) logLines.removeFirst()
+            listeners.forEach { it.onLog(line) }
+        }
+    }
+
+    private fun setStatus(text: String) {
+        status = text
+        main.post {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(text))
+            listeners.forEach { it.onStatus(text) }
+        }
+    }
+
+    private fun createChannel() {
+        val channel = NotificationChannel(CHANNEL_ID, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "CardoGroups"
+        private const val CHANNEL_ID = "headset"
+        private const val NOTIFICATION_ID = 1
+        private const val MAX_LOG_LINES = 200
+        private const val ADVERT_RETRY_GAP_MS = 3_000L
+        private const val RETRY_MIN_MS = 3_000L
+        private const val RETRY_MAX_MS = 30_000L
+
+        fun start(context: Context) {
+            ContextCompat.startForegroundService(context, Intent(context, CardoService::class.java))
+        }
+    }
+}

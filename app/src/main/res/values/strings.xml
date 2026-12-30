@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">Cardo Groups</string>
+    <string name="role_leader">Group leader</string>
+    <string name="role_member">Group member</string>
+    <string name="role_none">Not in a group</string>
+    <string name="looking_for_headsets">Looking for Cardo headsets…</string>
+    <string name="stop_pairing">Stop</string>
+    <string name="pairing_finished">Pairing finished</string>
+    <string name="pairing_leader_title">New group created</string>
+    <string name="pairing_leader_waiting">Waiting for riders to join. On their headset, tap Join.</string>
+    <string name="pairing_leader_joined">A rider joined. Waiting for more riders.</string>
+    <string name="pairing_member_title">Joining a group</string>
+    <string name="pairing_member_trying">Trying to join a group. Make sure the leader has started a group or is adding riders.</string>
+    <string name="pairing_member_joined">Joined the group.</string>
+    <string name="pairing_member_rejected">The group did not accept this headset.</string>
+    <string name="pairing_member_full">That group is full.</string>
+    <string name="change">Change</string>
+    <string name="choose_headset">Which one is your Cardo?</string>
+    <string name="no_headset_selected">No headset selected</string>
+    <string name="start_group">Start new group</string>
+    <string name="add_riders">Add riders</string>
+    <string name="join_group">Join a group</string>
+    <string name="leader_hint">Top left: start a group. Top right: add riders (group leader only). Bottom: join a group; new riders tap this on their own headset.</string>
+    <string name="cancel">Cancel</string>
+    <string name="no_headsets">No paired Bluetooth devices found. Pair your headset in Android Bluetooth settings first.</string>
+    <string name="permission_needed">Bluetooth permission is needed to talk to the headset.</string>
+</resources>

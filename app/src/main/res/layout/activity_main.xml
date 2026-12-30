@@ -28,13 +28,6 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:textAppearance="?attr/textAppearanceTitleLarge" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/changeHeadset"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/change" />
     </LinearLayout>
 
     <TextView
@@ -123,10 +116,4 @@
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="@string/leader_hint"
-        android:textAppearance="?attr/textAppearanceBodySmall" />
 </LinearLayout>

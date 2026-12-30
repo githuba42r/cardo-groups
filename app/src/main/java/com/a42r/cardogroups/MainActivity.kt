@@ -67,12 +67,15 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         binding.startGroup.setOnClickListener { send(CaipPackets.startGroup, "Group started: ask riders to tap Join") }
         binding.addRiders.setOnClickListener { send(CaipPackets.addRiders, "Adding riders: ask them to tap Join") }
         binding.joinGroup.setOnClickListener { send(CaipPackets.joinGroup, "Joining: waiting for the group leader") }
-        binding.changeHeadset.setOnClickListener { showHeadsetChooser() }
         binding.menu.setOnClickListener { view ->
             PopupMenu(this, view).apply {
                 menuInflater.inflate(R.menu.menu_main, menu)
                 setOnMenuItemClickListener {
-                    if (it.itemId == R.id.menu_log) startActivity(Intent(this@MainActivity, LogActivity::class.java))
+                    when (it.itemId) {
+                        R.id.menu_change -> showHeadsetChooser()
+                        R.id.menu_help -> showHelp()
+                        R.id.menu_log -> startActivity(Intent(this@MainActivity, LogActivity::class.java))
+                    }
                     true
                 }
             }.show()
@@ -177,6 +180,14 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     private fun startAndBind() {
         CardoService.start(this)
         bindService(Intent(this, CardoService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
+    }
+
+    private fun showHelp() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.help_title)
+            .setMessage(getText(R.string.help_text))
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun refreshHeadsetName() {

@@ -61,4 +61,16 @@
     <string name="group_name_title">Name this group</string>
     <string name="group_name_hint">Group name</string>
     <string name="group_rename">Rename</string>
+    <string name="battery_level">%1$d%%</string>
+    <string name="battery_charging">%1$d%% · charging</string>
+    <string name="backup_label">Headset settings backup</string>
+    <string name="backup_none">No backup yet.</string>
+    <string name="backup_last">Last backup: %1$s (%2$d blocks)</string>
+    <string name="backup_now">Back up now</string>
+    <string name="backup_restore">Restore</string>
+    <string name="backup_done">Settings backed up</string>
+    <string name="backup_restored">Settings restored (%1$d blocks)</string>
+    <string name="backup_restore_title">Restore settings?</string>
+    <string name="backup_restore_message">This writes the backed-up settings to your headset, replacing its current ones.</string>
+    <string name="backup_failed">Failed: %1$s</string>
 </resources>

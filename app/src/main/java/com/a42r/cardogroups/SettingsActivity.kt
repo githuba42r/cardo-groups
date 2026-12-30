@@ -24,6 +24,7 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
             service = s
             s.addListener(this@SettingsActivity)
             showCurrentName()
+            showBackup()
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -48,6 +49,8 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
             service?.setModel(binding.modelInput.text?.toString().orEmpty())
             Toast.makeText(this, R.string.model_saved, Toast.LENGTH_SHORT).show()
         }
+        binding.backUpNow.setOnClickListener { backUp() }
+        binding.restoreBackup.setOnClickListener { confirmRestore() }
         bindService(Intent(this, CardoService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
     }
 
@@ -56,6 +59,49 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
         unbindService(serviceConnection)
         service = null
         super.onDestroy()
+    }
+
+    private fun showBackup() {
+        val latest = service?.settingsBackups()?.firstOrNull()
+        binding.backupInfo.text = if (latest == null) {
+            getString(R.string.backup_none)
+        } else {
+            getString(R.string.backup_last, android.text.format.DateUtils.getRelativeTimeSpanString(latest.createdMs), latest.params.size)
+        }
+        binding.restoreBackup.isEnabled = latest != null
+    }
+
+    private fun backUp() {
+        val s = service ?: return
+        if (!s.isLinkConnected) {
+            Toast.makeText(this, R.string.name_needs_connection, Toast.LENGTH_LONG).show()
+            return
+        }
+        binding.backUpNow.isEnabled = false
+        s.backUpSettings { result ->
+            binding.backUpNow.isEnabled = true
+            Toast.makeText(this, result.fold({ getString(R.string.backup_done) }, { getString(R.string.backup_failed, it.message) }), Toast.LENGTH_LONG).show()
+            showBackup()
+        }
+    }
+
+    private fun confirmRestore() {
+        val s = service ?: return
+        val backup = s.settingsBackups().firstOrNull() ?: return
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.backup_restore_title)
+            .setMessage(R.string.backup_restore_message)
+            .setPositiveButton(R.string.backup_restore) { _, _ ->
+                s.restoreSettings(backup) { result ->
+                    Toast.makeText(
+                        this,
+                        result.fold({ getString(R.string.backup_restored, it) }, { getString(R.string.backup_failed, it.message) }),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun showCurrentName() {

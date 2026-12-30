@@ -46,6 +46,12 @@ object CaipPackets {
 
     fun fromHex(hex: String): ByteArray = hex.trim().split(" ").map { it.toInt(16).toByte() }.toByteArray()
 
+    /** GetConfigParams for one parameter type: [opcode 0x00][count 1][type]. The reply is an UpdateParam (0x40) frame. */
+    fun getParam(type: Int) = byteArrayOf(0x00, 1, type.toByte())
+
+    /** SetParamsConfigs for one parameter: [opcode 0x10][length][type][payload], the payload exactly as the headset reported it. */
+    fun setParam(type: Int, payload: ByteArray) = byteArrayOf(0x10, (1 + payload.size).toByte(), type.toByte()) + payload
+
     private fun control(event: Int, extra: ByteArray = ByteArray(0)): ByteArray =
         byteArrayOf(OPCODE_CONTROL.toByte(), (event shr 8).toByte(), event.toByte(), extra.size.toByte()) + extra
 

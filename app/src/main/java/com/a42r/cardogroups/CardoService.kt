@@ -43,6 +43,7 @@ class CardoService : Service() {
         fun onStatus(status: String)
         fun onLog(line: String)
         fun onGroup(state: GroupState)
+        fun onBattery(battery: Battery?) {}
     }
 
     inner class LocalBinder : Binder() {
@@ -55,6 +56,9 @@ class CardoService : Service() {
     private val connecting = AtomicBoolean(false)
     /** Opcodes the headset has acknowledged, in order; used while replaying a remembered group. */
     private val acks = LinkedBlockingQueue<Int>()
+    private val batteryTracker = BatteryTracker()
+    /** Configuration blocks the headset has reported, in order; used while backing up or restoring settings. */
+    private val configReplies = LinkedBlockingQueue<ConfigRecord>()
     private lateinit var connection: CardoConnection
     private lateinit var adapter: BluetoothAdapter
     private lateinit var scanner: BlePresenceScanner
@@ -92,6 +96,8 @@ class CardoService : Service() {
         val address = target?.address ?: return
         CardoModel.parse(name)?.let { if (CardoDevices.model(this, address) != it) CardoDevices.saveModel(this, address, it) }
     }
+    @Volatile var battery: Battery? = null
+        private set
     @Volatile var groupState = GroupState()
         private set
     private var retryDelayMs = RETRY_MIN_MS
@@ -121,7 +127,7 @@ class CardoService : Service() {
         adapter = getSystemService(BluetoothManager::class.java).adapter
         createChannel()
         ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, buildNotification(status), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+            this, NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
         )
         // BLE only: a classic (RFCOMM) link would bring up the phone's audio profiles and steal audio from the MotoEye.
         connection = CardoConnection(
@@ -304,6 +310,7 @@ class CardoService : Service() {
         if (device.address != target?.address) return
         connection.close()
         resetGroup()
+        clearBattery()
         setStatus("Not connected")
         scheduleRetry()
         updateScan()
@@ -311,6 +318,7 @@ class CardoService : Service() {
 
     private fun onLinkClosed() {
         resetGroup()
+        clearBattery()
         setStatus("Not connected")
         scheduleRetry()
         updateScan()
@@ -421,8 +429,18 @@ class CardoService : Service() {
     }
 
     private fun onData(bytes: ByteArray) {
+        // Empty parameter updates (40 00) carry nothing; ignore them so a burst cannot flood the log.
+        if (bytes.size % 2 == 0 && bytes.indices.all { bytes[it].toInt() == if (it % 2 == 0) 0x40 else 0 }) return
         log("← ${CaipPackets.hex(bytes)}")
         CaipDecoder.acknowledgedOpcodes(bytes).forEach { acks.offer(it) }
+        CaipDecoder.configRecords(bytes).forEach { configReplies.offer(it) }
+        CaipDecoder.battery(bytes)?.let { report -> batteryTracker.onReport(System.currentTimeMillis(), report) }?.let { reading ->
+            if (reading != battery) {
+                battery = reading
+                refreshNotification()
+                main.post { listeners.forEach { it.onBattery(reading) } }
+            }
+        }
         // The headset sends the next member-list sequence only after the previous one is acknowledged.
         val sequences = CaipDecoder.memberListSequences(bytes)
         if (sequences.isNotEmpty()) worker.execute {
@@ -445,6 +463,7 @@ class CardoService : Service() {
             }
             if (next.names != before.names) CardoDevices.saveMemberNames(this, next.names)
             log("Group: ${next.role}, node ${next.nodeId}, size ${next.groupSize}, members ${next.members.size}, names ${next.names}")
+            refreshNotification()
             main.post { listeners.forEach { it.onGroup(next) } }
         }
     }
@@ -453,7 +472,10 @@ class CardoService : Service() {
     /** A member's name from an earlier session, if the headset ever reported it. */
     fun groupName(callId: String): String? = CardoDevices.groupName(this, callId)
 
-    fun setGroupName(callId: String, name: String) = CardoDevices.saveGroupName(this, callId, name)
+    fun setGroupName(callId: String, name: String) {
+        CardoDevices.saveGroupName(this, callId, name)
+        refreshNotification()
+    }
 
     fun customMemberName(address: String): String? = CardoDevices.customMemberName(this, address)
 
@@ -468,8 +490,75 @@ class CardoService : Service() {
         target?.let { CardoDevices.saveLast(this, it.address, name) }
     }
 
+    private fun clearBattery() {
+        batteryTracker.reset()
+        battery = null
+        refreshNotification()
+        main.post { listeners.forEach { it.onBattery(null) } }
+    }
+
+    fun settingsBackups(): List<SettingsBackup> = SettingsBackups.load(this)
+
+    /** Reads each configuration block from the headset and stores a copy on the phone. [onResult] runs on the main thread. */
+    fun backUpSettings(onResult: (Result<SettingsBackup>) -> Unit) {
+        worker.execute {
+            val result = runCatching {
+                if (!connection.isConnected) throw IOException("Not connected")
+                val params = linkedMapOf<Int, String>()
+                (SettingsBackups.RESTORABLE_TYPES + SettingsBackups.INFO_TYPES).forEach { type ->
+                    readConfig(type)?.let { params[type] = CaipPackets.hex(it).replace(" ", "") }
+                }
+                if (0 !in params) throw IOException("The headset did not report its settings")
+                val address = target?.address ?: throw IOException("No headset selected")
+                SettingsBackup(System.currentTimeMillis(), targetName, model, address, params).also {
+                    SettingsBackups.add(this, it)
+                    log("Backed up ${params.size} settings blocks: ${params.keys.joinToString { k -> "%02X".format(k) }}")
+                }
+            }
+            result.exceptionOrNull()?.let { log("Backup failed: ${it.message}") }
+            main.post { onResult(result) }
+        }
+    }
+
+    /** Writes a backup's blocks back to the headset, one at a time, checking the headset reports each one afterwards. */
+    fun restoreSettings(backup: SettingsBackup, onResult: (Result<Int>) -> Unit) {
+        worker.execute {
+            val result = runCatching {
+                if (!connection.isConnected) throw IOException("Not connected")
+                var written = 0
+                SettingsBackups.RESTORABLE_TYPES.forEach { type ->
+                    val hex = backup.params[type] ?: return@forEach
+                    val payload = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+                    configReplies.clear()
+                    connection.send(CaipPackets.setParam(type, payload))
+                    val echoed = readConfig(type)
+                    if (echoed == null || !echoed.contentEquals(payload)) throw IOException("The headset did not accept setting %02X".format(type))
+                    written++
+                }
+                log("Restored $written settings blocks")
+                written
+            }
+            result.exceptionOrNull()?.let { log("Restore failed: ${it.message}") }
+            main.post { onResult(result) }
+        }
+    }
+
+    /** Asks for one configuration block and waits for the headset's report of it; null if it does not exist. */
+    private fun readConfig(type: Int): ByteArray? {
+        configReplies.clear()
+        connection.send(CaipPackets.getParam(type))
+        val deadline = System.currentTimeMillis() + CONFIG_TIMEOUT_MS
+        while (true) {
+            val left = deadline - System.currentTimeMillis()
+            val record = if (left > 0) configReplies.poll(left, TimeUnit.MILLISECONDS) else null
+            if (record == null) return null
+            if (record.type == type) return record.payload
+        }
+    }
+
     private fun resetGroup() {
         groupState = GroupState()
+        refreshNotification()
         main.post { listeners.forEach { it.onGroup(GroupState()) } }
     }
 
@@ -484,10 +573,36 @@ class CardoService : Service() {
 
     private fun setStatus(text: String) {
         status = text
-        main.post {
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(text))
-            listeners.forEach { it.onStatus(text) }
+        refreshNotification()
+        main.post { listeners.forEach { it.onStatus(text) } }
+    }
+
+    /** Rebuilds the notification from the current status, group and battery. */
+    private fun refreshNotification() {
+        main.post { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification()) }
+    }
+
+    /** What the status line and notification say about the group: its name if it has one, otherwise the role. */
+    fun groupLabel(state: GroupState = groupState): String? {
+        state.callId?.let { id -> groupName(id)?.let { return it } }
+        val size = state.groupSize?.takeIf { it > 1 }?.let { " of $it" }.orEmpty()
+        return when (state.role) {
+            GroupRole.MASTER -> getString(R.string.role_leader) + size
+            GroupRole.MEMBER -> getString(R.string.role_member) + size
+            GroupRole.IDLE -> getString(R.string.role_none)
+            GroupRole.UNKNOWN -> null
         }
+    }
+
+    /** "Connected (RFCOMM) · Sunday ride · 100% · charging": the connection mode, the group and the battery. */
+    private fun notificationText(): String {
+        val linked = ::connection.isInitialized && connection.isConnected
+        val battery = battery
+        return listOfNotNull(
+            status,
+            groupLabel().takeIf { linked },
+            battery?.takeIf { linked }?.let { getString(if (it.charging) R.string.battery_charging else R.string.battery_level, it.percent) },
+        ).joinToString(" · ")
     }
 
     private fun createChannel() {
@@ -495,14 +610,14 @@ class CardoService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun buildNotification(): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setContentTitle(getString(R.string.app_name))
-            .setContentText(text)
+            .setContentTitle(headsetTitle ?: getString(R.string.app_name))
+            .setContentText(notificationText())
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -515,6 +630,7 @@ class CardoService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val MAX_LOG_LINES = 200
         private const val ACK_TIMEOUT_MS = 3_000L
+        private const val CONFIG_TIMEOUT_MS = 2_000L
         private const val ADVERT_RETRY_GAP_MS = 5_000L
         private const val RETRY_MIN_MS = 3_000L
         private const val RETRY_MAX_MS = 30_000L

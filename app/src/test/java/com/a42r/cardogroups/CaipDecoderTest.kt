@@ -147,4 +147,20 @@ class CaipDecoderTest {
     fun memberListSequencesAreFound() {
         assertEquals(listOf(0), CaipDecoder.memberListSequences(frame("D7 00 09 01 99 59 99 9B 0A 00 00")))
     }
+
+    @Test
+    fun readsTheBattery() {
+        assertEquals(Battery(100, true), CaipDecoder.battery(frame("51 E4")))
+        assertEquals(Battery(63, false), CaipDecoder.battery(frame("51 3F")))
+        assertEquals(null, CaipDecoder.battery(frame("63 00")))
+    }
+
+    @Test
+    fun readsConfigRecordsAndKeepsLaterFrames() {
+        val bytes = frame("40 04 00 11 22 33 63 00")
+        val record = CaipDecoder.configRecords(bytes).single()
+        assertEquals(0, record.type)
+        assertEquals("11 22 33", CaipPackets.hex(record.payload))
+        assertEquals(GroupRole.IDLE, CaipDecoder.decodeAll(GroupState(), bytes).pairingRole)
+    }
 }

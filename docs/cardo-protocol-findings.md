@@ -83,6 +83,17 @@ info, 0xD9 remote member state, 0xDA.
 - The app sends the same frames back to switch: the group info (`D5 ...`, as received) and then each `D7` sequence. The
   headset acknowledges each with `D1 <opcode> 00` (plus `01 <seq>` for member lists).
 
+## Battery and settings backup (verified live, read-only)
+
+- Battery service `51 <b>`: bit 7 is charging, bits 0..6 the percentage. While charging the headset cycles levels once a
+  second (0, 50, 100, then 0, 25, 75, 100), so the app shows the peak over the last few seconds.
+- Config blocks are read with `00 01 <type>` and reported as `40 <len> <type> <payload>`; they are written back with
+  `10 <len> <type> <payload>`. Types read on the Edge: `00` user config, `02` volumes, `06` user config 2, `81` ASR threshold,
+  `83` accessories, `84` equalizer profiles, plus `03` headset type and `04` software version (not written back).
+  Writing back is **not yet tested**.
+- Do **not** request type `85` (PackTalk mode): the Edge replies `40 00` and then streams empty `40 00` frames until the link
+  is dropped.
+
 ## Behaviour notes
 
 - Add riders succeeds only on the leader (confirmed from the stock code's `AddMoreRidersDMCOperation`).

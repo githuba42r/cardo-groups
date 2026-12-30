@@ -68,7 +68,16 @@ data class GroupState(
  * UpdateGroupEventService, DmcGroupInfoReceived and DmcGroupMemberListReceived, checked against replies captured
  * from a PACKTALK Edge. Frames carry no length byte, so [split] uses a per-opcode length table.
  */
+/** Battery service (0x51): bit 7 is charging, bits 0..6 the percentage. */
+data class Battery(val percent: Int, val charging: Boolean)
+
+/** One configuration block from an UpdateParam (0x40) frame when a single type was requested. */
+class ConfigRecord(val type: Int, val payload: ByteArray)
+
 object CaipDecoder {
+    private const val OPCODE_BATTERY = 0x51
+    private const val OPCODE_UPDATE_PARAM = 0x40
+
     private const val OPCODE_UPDATE_FRIENDLY_NAME = 0x42
     const val OPCODE_ACKNOWLEDGE = 0xD1
     private const val OPCODE_DMC_EVENT = 0x63
@@ -93,6 +102,7 @@ object CaipDecoder {
         while (i < bytes.size) {
             val opcode = bytes[i].toInt() and 0xFF
             val length = when {
+                opcode == OPCODE_UPDATE_PARAM && i + 1 < bytes.size -> 2 + (bytes[i + 1].toInt() and 0xFF)
                 opcode == OPCODE_ACKNOWLEDGE && i + 1 < bytes.size ->
                     // [0xD1][acknowledged opcode][result], plus [length][sequence] for member lists and member info
                     if ((bytes[i + 1].toInt() and 0xFF) == OPCODE_DMC_MEMBER_LIST || (bytes[i + 1].toInt() and 0xFF) == OPCODE_DMC_MEMBER_INFO) 5 else 3
@@ -165,6 +175,18 @@ object CaipDecoder {
         val name = String(frame, 12, length, Charsets.UTF_8).trimEnd('\u0000')
         return if (name.isEmpty()) state else state.copy(names = state.names + (address(frame, 5) to name))
     }
+
+    /** The latest battery report in [bytes], if any. */
+    fun battery(bytes: ByteArray): Battery? =
+        split(bytes).lastOrNull { it.size >= 2 && (it[0].toInt() and 0xFF) == OPCODE_BATTERY }?.let {
+            val value = it[1].toInt() and 0xFF
+            Battery(percent = (value and 0x7F).coerceAtMost(100), charging = value and 0x80 != 0)
+        }
+
+    /** Config records in [bytes]: [0x40][length][type][payload...], for replies to a single-type request. */
+    fun configRecords(bytes: ByteArray): List<ConfigRecord> =
+        split(bytes).filter { it.size >= 3 && (it[0].toInt() and 0xFF) == OPCODE_UPDATE_PARAM }
+            .map { ConfigRecord(it[2].toInt() and 0xFF, it.copyOfRange(3, it.size)) }
 
     private fun hex(frame: ByteArray) = frame.joinToString(" ") { "%02X".format(it) }
 

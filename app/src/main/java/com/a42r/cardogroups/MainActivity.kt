@@ -42,6 +42,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             service = s
             s.addListener(this@MainActivity)
             group = s.groupState
+            onBattery(s.battery)
             onStatus(s.status)
             refreshHeadsetName()
             if (s.target == null && !chooserShown) showHeadsetChooser()
@@ -97,6 +98,12 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         renderStatus()
     }
 
+    override fun onBattery(battery: Battery?) {
+        binding.battery.visibility = if (battery == null) View.GONE else View.VISIBLE
+        battery ?: return
+        binding.battery.text = getString(if (battery.charging) R.string.battery_charging else R.string.battery_level, battery.percent)
+    }
+
     override fun onGroup(state: GroupState) {
         group = state
         renderStatus()
@@ -104,13 +111,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
 
     /** The headset's group role is shown on the connection status line once it has reported one. */
     private fun renderStatus() {
-        val size = group.groupSize?.takeIf { it > 1 }?.let { " of $it" }.orEmpty()
-        val role = when (group.role) {
-            GroupRole.MASTER -> getString(R.string.role_leader) + size
-            GroupRole.MEMBER -> getString(R.string.role_member) + size
-            GroupRole.IDLE -> getString(R.string.role_none)
-            GroupRole.UNKNOWN -> null
-        }
+        val role = service?.groupLabel(group)
         val connected = service?.isLinkConnected == true
         refreshHeadsetName()
         binding.status.text = if (role != null && statusText.startsWith("Connected")) "$statusText · $role" else statusText
@@ -333,7 +334,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             .setView(input, 48, 16, 48, 0)
             .setPositiveButton(R.string.save) { _, _ ->
                 s.setGroupName(callId, input.text.toString())
-                renderMembers()
+                renderStatus()
             }
             .setNegativeButton(R.string.cancel, null)
             .show()

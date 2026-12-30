@@ -33,4 +33,10 @@ class CaipPacketsTest {
     fun hexRoundTrips() {
         assertEquals("D5 52 0A", CaipPackets.hex(CaipPackets.fromHex("D5 52 0A")))
     }
+
+    @Test
+    fun configPacketsMatchTheStockFormat() {
+        assertEquals("00 01 84", CaipPackets.hex(CaipPackets.getParam(0x84)))
+        assertEquals("10 04 00 AA BB CC", CaipPackets.hex(CaipPackets.setParam(0, byteArrayOf(0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte()))))
+    }
 }

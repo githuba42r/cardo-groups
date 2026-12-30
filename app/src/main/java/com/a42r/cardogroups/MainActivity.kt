@@ -240,7 +240,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     private fun send(packet: ByteArray, successStatus: String) {
         val s = service ?: return
         s.send(packet) { result ->
-            onStatus(result.fold({ successStatus }, { "Failed: ${it.message}" }))
+            onStatus(result.fold({ successStatus }, { "Not connected" }))
         }
     }
 

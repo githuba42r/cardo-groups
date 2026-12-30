@@ -166,6 +166,7 @@ class CardoService : Service() {
                 }
                 connection.send(packet)
             }
+            result.exceptionOrNull()?.let { log("Send failed: ${it.message}") }
             main.post { onResult(result) }
         }
     }
@@ -213,14 +214,14 @@ class CardoService : Service() {
         if (device.address != target?.address) return
         connection.close()
         resetGroup()
-        setStatus("Headset not connected")
+        setStatus("Not connected")
         scheduleRetry()
         updateScan()
     }
 
     private fun onLinkClosed() {
         resetGroup()
-        setStatus("Disconnected")
+        setStatus("Not connected")
         scheduleRetry()
         updateScan()
     }
@@ -282,7 +283,8 @@ class CardoService : Service() {
                 // Android starts pairing by itself; onBondChanged reconnects once it completes.
                 setStatus("Confirm the pairing request on your phone")
             } catch (e: IOException) {
-                setStatus("Not connected: ${e.message}")
+                log("Connect failed: ${e.message}")
+                setStatus("Not connected")
                 scheduleRetry()
                 main.post { updateScan() }
             } finally {

@@ -17,6 +17,7 @@ waiting for riders to join" or "Joining a group"). The modal has a Stop button t
 - Remembers the last headset and reconnects automatically. A foreground service passively watches for its BLE
   advertisement (a hardware-filtered low-power scan) and connects only when it is seen, so there is no polling of
   connection attempts. It also starts after a reboot.
+- Settings (menu): rename the headset itself.
 - The Bluetooth log (every packet sent and received) is under the menu at the top left.
 - If no headset is saved, shows a list of nearby and paired devices to choose from (Cardo devices first).
 - Status line shows the connection and the headset's role, for example "Connected (BLE) · Group leader of 3".

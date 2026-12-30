@@ -44,6 +44,10 @@ Control packet: `[0x30][eventHi][eventLo][extraLen][extra...]`. After connecting
 | Cancel/close grouping | 0x2103 | `30 21 03 00` |
 | Add riders (leader only) | 0x2104 | `30 21 04 00` |
 
+Rename the headset: `12 <len> <UTF-8 name>` (SetFriendlyName, 15 characters max in the stock UI); read it with `04`. The
+headset reports its name in a `42 <len> <name>` frame (UpdateFriendlyName). **Read from the stock code only, not yet
+tested against the headset.**
+
 Older CAIP9 headsets use opcode `0x20` with payload `00 D1 00` (start) / `00 D0 00` (join). Not supported.
 
 ## Inbound frames

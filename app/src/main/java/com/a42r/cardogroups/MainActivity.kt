@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
                 setOnMenuItemClickListener {
                     when (it.itemId) {
                         R.id.menu_change -> showHeadsetChooser()
+                        R.id.menu_settings -> startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
                         R.id.menu_help -> showHelp()
                         R.id.menu_log -> startActivity(Intent(this@MainActivity, LogActivity::class.java))
                     }
@@ -113,6 +114,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             GroupRole.UNKNOWN -> null
         }
         val connected = service?.isLinkConnected == true
+        refreshHeadsetName()
         binding.status.text = if (role != null && statusText.startsWith("Connected")) "$statusText · $role" else statusText
         // While the headset is pairing nothing else may be started. Outside pairing, only a group leader can add
         // riders; the service resets the role to unknown when the link drops.

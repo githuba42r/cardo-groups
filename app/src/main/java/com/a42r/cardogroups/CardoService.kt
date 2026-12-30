@@ -171,6 +171,14 @@ class CardoService : Service() {
         }
     }
 
+    /** Renames the headset itself. It answers with its new name, which [onData] adopts. [onResult] runs on the main thread. */
+    fun renameHeadset(name: String, onResult: (Result<Unit>) -> Unit) {
+        send(CaipPackets.setFriendlyName(name)) { result ->
+            result.onSuccess { send(CaipPackets.getFriendlyName) {} }
+            onResult(result)
+        }
+    }
+
     private fun restoreTarget() {
         val bonded = adapter.bondedDevices.orEmpty()
         // The saved headset need not be paired: BLE control only needs its address.
@@ -309,16 +317,26 @@ class CardoService : Service() {
         resetGroup()
         setStatus("Connected (${connection.transportName})")
         updateScan()
+        runCatching { connection.send(CaipPackets.getFriendlyName) }
     }
 
     private fun onData(bytes: ByteArray) {
         log("← ${CaipPackets.hex(bytes)}")
         val next = CaipDecoder.decodeAll(groupState, bytes)
         if (next != groupState) {
+            val name = next.friendlyName
+            if (name != null && name != groupState.friendlyName) adoptHeadsetName(name)
             groupState = next
             log("Group: ${next.role}, node ${next.nodeId}, size ${next.groupSize}, members ${next.members.size}, names ${next.names}")
             main.post { listeners.forEach { it.onGroup(next) } }
         }
+    }
+
+    /** The headset reported its own name (or was renamed): remember it as the display name. */
+    private fun adoptHeadsetName(name: String) {
+        log("Headset name: $name")
+        targetName = name
+        target?.let { CardoDevices.saveLast(this, it.address, name) }
     }
 
     private fun resetGroup() {

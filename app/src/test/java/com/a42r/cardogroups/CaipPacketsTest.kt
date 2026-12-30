@@ -8,4 +8,19 @@ class CaipPacketsTest {
     @Test fun joinGroupIsGroupingStartMember() = assertEquals("30 21 00 00", CaipPackets.hex(CaipPackets.joinGroup))
     @Test fun addRidersIsGroupingAddRiders() = assertEquals("30 21 04 00", CaipPackets.hex(CaipPackets.addRiders))
     @Test fun cancelIsGroupingClose() = assertEquals("30 21 03 00", CaipPackets.hex(CaipPackets.cancelGrouping))
+
+    @Test
+    fun setFriendlyNameIsOpcodeLengthAndUtf8() {
+        assertEquals("12 05 52 69 64 65 72", CaipPackets.hex(CaipPackets.setFriendlyName("Rider")))
+    }
+
+    @Test
+    fun setFriendlyNameIsLimitedTo15Characters() {
+        assertEquals(2 + 15, CaipPackets.setFriendlyName("a".repeat(30)).size)
+    }
+
+    @Test
+    fun getFriendlyNameIsJustTheOpcode() {
+        assertEquals("04", CaipPackets.hex(CaipPackets.getFriendlyName))
+    }
 }

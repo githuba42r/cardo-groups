@@ -95,4 +95,13 @@ class CaipDecoderTest {
         assertEquals(s, CaipDecoder.apply(s, bytes("D5 01")))
         assertEquals(s, CaipDecoder.apply(s, ByteArray(0)))
     }
+
+    @Test
+    fun decodesFriendlyNameBetweenOtherFrames() {
+        val name = "PT EDGE".toByteArray()
+        val bytes = byteArrayOf(0x63, 0x00, 0x42, name.size.toByte()) + name + byteArrayOf(0x63, 0x81.toByte())
+        val state = CaipDecoder.decodeAll(GroupState(), bytes)
+        assertEquals("PT EDGE", state.friendlyName)
+        assertEquals(GroupRole.MASTER, state.pairingRole)
+    }
 }

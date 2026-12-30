@@ -7,6 +7,11 @@ package com.a42r.cardogroups
 object CaipPackets {
     private const val OPCODE_CONTROL = 0x30
     private const val OPCODE_SERVICE_SET = 0x22
+    private const val OPCODE_GET_FRIENDLY_NAME = 0x04
+    private const val OPCODE_SET_FRIENDLY_NAME = 0x12
+
+    /** The stock app limits the headset name to 15 characters. */
+    const val MAX_NAME_LENGTH = 15
 
     private const val EVENT_GROUPING_START_MEMBER = 0x2100
     private const val EVENT_GROUPING_START_MASTER = 0x2101
@@ -23,6 +28,14 @@ object CaipPackets {
      * [specific bits 15..8 = 0xFF][specific bit 7 = 0x80]. This makes the headset push group role/members.
      */
     val subscribeToServices = byteArrayOf(OPCODE_SERVICE_SET.toByte(), 0xF1.toByte(), 0xFF.toByte(), 0x80.toByte())
+
+    val getFriendlyName = byteArrayOf(OPCODE_GET_FRIENDLY_NAME.toByte())
+
+    /** SetFriendlyName: [opcode 0x12][length][UTF-8 name]. The headset answers with an UpdateFriendlyName frame. */
+    fun setFriendlyName(name: String): ByteArray {
+        val bytes = name.take(MAX_NAME_LENGTH).toByteArray(Charsets.UTF_8)
+        return byteArrayOf(OPCODE_SET_FRIENDLY_NAME.toByte(), bytes.size.toByte()) + bytes
+    }
 
     private fun control(event: Int, extra: ByteArray = ByteArray(0)): ByteArray =
         byteArrayOf(OPCODE_CONTROL.toByte(), (event shr 8).toByte(), event.toByte(), extra.size.toByte()) + extra

@@ -25,6 +25,8 @@ data class GroupState(
     val creatorAddress: String? = null,
     val members: List<GroupMember> = emptyList(),
     val names: Map<String, String> = emptyMap(),
+    /** The headset's own Bluetooth name, from UpdateFriendlyName (0x42). */
+    val friendlyName: String? = null,
 ) {
     /**
      * True while the headset is pairing as the leader (waiting for riders) or as a member (joining). The headset keeps
@@ -52,6 +54,7 @@ data class GroupState(
  * from a PACKTALK Edge. Frames carry no length byte, so [split] uses a per-opcode length table.
  */
 object CaipDecoder {
+    private const val OPCODE_UPDATE_FRIENDLY_NAME = 0x42
     private const val OPCODE_DMC_EVENT = 0x63
     private const val OPCODE_DMC_GROUP_INFO = 0xD5
     private const val OPCODE_DMC_MEMBER_LIST = 0xD7
@@ -74,6 +77,7 @@ object CaipDecoder {
         while (i < bytes.size) {
             val opcode = bytes[i].toInt() and 0xFF
             val length = when {
+                opcode == OPCODE_UPDATE_FRIENDLY_NAME && i + 1 < bytes.size -> 2 + (bytes[i + 1].toInt() and 0xFF)
                 opcode == OPCODE_DMC_MEMBER_LIST && i + 3 < bytes.size ->
                     4 + MEMBER_LENGTH * (bytes[i + 3].toInt() and 0xFF)
                 else -> FRAME_LENGTHS[opcode] ?: (bytes.size - i)
@@ -88,6 +92,7 @@ object CaipDecoder {
     fun apply(state: GroupState, frame: ByteArray): GroupState {
         if (frame.isEmpty()) return state
         return when (frame[0].toInt() and 0xFF) {
+            OPCODE_UPDATE_FRIENDLY_NAME -> friendlyName(state, frame)
             OPCODE_DMC_EVENT -> if (frame.size >= 2) {
                 val bitfield = frame[1].toInt() and 0xFF
                 state.copy(pairingRole = pairingRoleOf(bitfield), pairingEvent = bitfield and 0x3F)
@@ -143,4 +148,12 @@ object CaipDecoder {
     /** Addresses arrive least-significant byte first; show them the way Android does. */
     private fun address(frame: ByteArray, at: Int): String =
         (5 downTo 0).joinToString(":") { "%02X".format(frame[at + it]) }
+
+    /** UpdateFriendlyName: [0x42][length][UTF-8 name]; control characters are dropped as the stock app does. */
+    private fun friendlyName(state: GroupState, frame: ByteArray): GroupState {
+        if (frame.size < 2) return state
+        val length = minOf(frame[1].toInt() and 0xFF, frame.size - 2)
+        val name = String(frame, 2, length, Charsets.UTF_8).filter { !it.isISOControl() }
+        return state.copy(friendlyName = name.ifEmpty { null })
+    }
 }

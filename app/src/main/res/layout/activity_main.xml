@@ -109,10 +109,26 @@
             app:iconPadding="0dp"
             app:iconSize="88dp"
             app:layout_constraintDimensionRatio="1:1"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="@id/threeQuarterLine"
-            app:layout_constraintStart_toStartOf="@id/quarterLine"
+            app:layout_constraintEnd_toStartOf="@id/centerLine"
+            app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@id/startGroup" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/switchGroup"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_margin="6dp"
+            android:contentDescription="@string/switch_group"
+            app:cornerRadius="28dp"
+            app:icon="@drawable/ic_switch_group"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="88dp"
+            app:layout_constraintDimensionRatio="1:1"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toEndOf="@id/centerLine"
+            app:layout_constraintTop_toBottomOf="@id/addRiders" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 

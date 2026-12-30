@@ -69,6 +69,14 @@ info, 0xD9 remote member state, 0xDA.
   LSB first plus an id). Only the first 7 of 9 members have been seen so far.
 - **0xD8 member info**: `[5..10]` address, `[11]` name length, `[12..]` name. Only the headset's own name has been seen.
 
+## Acknowledgements and switching groups (read from the stock code, not yet tested live)
+
+- The headset holds **one** group. Cardo Connect keeps its own history and writes a group back to switch.
+- The headset sends member-list (0xD7) sequences one at a time and waits for an acknowledgement before sending the next,
+  which is why only the first 7 members were ever seen. Acknowledge with `D1 D7 00 01 <seq>`.
+- The app sends the same frames back to switch: the group info (`D5 ...`, as received) and then each `D7` sequence. The
+  headset acknowledges each with `D1 <opcode> 00` (plus `01 <seq>` for member lists).
+
 ## Behaviour notes
 
 - Add riders succeeds only on the leader (confirmed from the stock code's `AddMoreRidersDMCOperation`).
@@ -85,6 +93,7 @@ service remembers the last headset, watches for its BLE advertisement with a low
 ## Open items
 
 - Test Join and Add riders with a second headset; see whether the stored group changes when a rider really joins.
-- Fetch the remaining 2 members of the list and resolve member names.
+- Confirm that acknowledging member-list sequences brings in the remaining members, and that replaying a remembered group switches it.
+- Resolve member names (only pushed member-info frames carry them).
 - Confirm the Edge does not reconnect classic audio to the phone over time.
 - Confirm whether the Edge advertises only when it has a free slot.

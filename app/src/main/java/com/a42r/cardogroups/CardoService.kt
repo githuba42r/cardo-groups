@@ -28,6 +28,8 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -51,6 +53,8 @@ class CardoService : Service() {
     private val worker = Executors.newSingleThreadExecutor()
     private val listeners = CopyOnWriteArrayList<Listener>()
     private val connecting = AtomicBoolean(false)
+    /** Opcodes the headset has acknowledged, in order; used while replaying a remembered group. */
+    private val acks = LinkedBlockingQueue<Int>()
     private lateinit var connection: CardoConnection
     private lateinit var adapter: BluetoothAdapter
     private lateinit var scanner: BlePresenceScanner
@@ -168,6 +172,39 @@ class CardoService : Service() {
             }
             result.exceptionOrNull()?.let { log("Send failed: ${it.message}") }
             main.post { onResult(result) }
+        }
+    }
+
+    fun rememberedGroups(): List<RememberedGroup> = GroupStore.load(this)
+
+    fun forgetGroup(callId: String) = GroupStore.forget(this, callId)
+
+    /**
+     * Puts a remembered group back on the headset by replaying the frames it reported for it: the group info, then each
+     * member-list sequence, waiting for the headset to acknowledge every one. [onResult] runs on the main thread.
+     */
+    fun switchToGroup(group: RememberedGroup, onResult: (Result<Unit>) -> Unit) {
+        worker.execute {
+            val result = runCatching {
+                if (!connection.isConnected) throw IOException("Not connected")
+                sendAndAwaitAck(CaipPackets.fromHex(group.groupInfoHex), 0xD5)
+                group.memberFrames.forEach { sendAndAwaitAck(CaipPackets.fromHex(it), 0xD7) }
+                log("Switched to group ${group.callId}")
+            }
+            result.exceptionOrNull()?.let { log("Switch failed: ${it.message}") }
+            main.post { onResult(result) }
+        }
+    }
+
+    private fun sendAndAwaitAck(packet: ByteArray, opcode: Int) {
+        acks.clear()
+        connection.send(packet)
+        val deadline = System.currentTimeMillis() + ACK_TIMEOUT_MS
+        while (true) {
+            val left = deadline - System.currentTimeMillis()
+            val acked = if (left > 0) acks.poll(left, TimeUnit.MILLISECONDS) else null
+            if (acked == null) throw IOException("The headset did not acknowledge the group")
+            if (acked == opcode) return
         }
     }
 
@@ -322,12 +359,25 @@ class CardoService : Service() {
 
     private fun onData(bytes: ByteArray) {
         log("← ${CaipPackets.hex(bytes)}")
+        CaipDecoder.acknowledgedOpcodes(bytes).forEach { acks.offer(it) }
+        // The headset sends the next member-list sequence only after the previous one is acknowledged.
+        val sequences = CaipDecoder.memberListSequences(bytes)
+        if (sequences.isNotEmpty()) worker.execute {
+            sequences.forEach { runCatching { connection.send(CaipPackets.acknowledgeSequence(0xD7, it)) } }
+        }
         val next = CaipDecoder.decodeAll(groupState, bytes)
         if (next != groupState) {
             val before = groupState
             val name = next.friendlyName
             if (name != null && name != before.friendlyName) adoptHeadsetName(name)
             groupState = next
+            if (next.isComplete && (!before.isComplete || next.groupInfoHex != before.groupInfoHex ||
+                    next.memberFrames != before.memberFrames || next.names != before.names)) {
+                GroupStore.fromState(next)?.let {
+                    GroupStore.remember(this, it)
+                    log("Remembered group ${it.callId} (${it.size} riders)")
+                }
+            }
             if (next.names != before.names) CardoDevices.saveMemberNames(this, next.names)
             log("Group: ${next.role}, node ${next.nodeId}, size ${next.groupSize}, members ${next.members.size}, names ${next.names}")
             main.post { listeners.forEach { it.onGroup(next) } }
@@ -390,6 +440,7 @@ class CardoService : Service() {
         private const val CHANNEL_ID = "headset"
         private const val NOTIFICATION_ID = 1
         private const val MAX_LOG_LINES = 200
+        private const val ACK_TIMEOUT_MS = 3_000L
         private const val ADVERT_RETRY_GAP_MS = 5_000L
         private const val RETRY_MIN_MS = 3_000L
         private const val RETRY_MAX_MS = 30_000L

@@ -27,7 +27,22 @@ data class GroupState(
     val names: Map<String, String> = emptyMap(),
     /** The headset's own Bluetooth name, from UpdateFriendlyName (0x42). */
     val friendlyName: String? = null,
+    /** The last group-info frame (0xD5) exactly as received, as hex; replayed to switch back to this group. */
+    val groupInfoHex: String? = null,
+    /** Member-list frames (0xD7) as received, by sequence number, as hex. */
+    val memberFrames: Map<Int, String> = emptyMap(),
+    /** Total member count announced by the member list. */
+    val memberTotal: Int? = null,
 ) {
+    /** The group's call id (group-info bytes 1..4), which identifies the group. */
+    val callId: String?
+        get() = groupInfoHex?.split(" ")?.drop(1)?.take(4)?.joinToString("")?.takeIf { it.length == 8 }
+
+    /** True once the whole group (info and every member) has been reported, so it can be remembered and replayed. */
+    val isComplete: Boolean
+        get() = groupInfoHex != null && memberTotal != null && memberTotal == groupSize &&
+            members.size == memberTotal && memberFrames.isNotEmpty()
+
     /**
      * True while the headset is pairing as the leader (waiting for riders) or as a member (joining). The headset keeps
      * reporting its last pairing role after it stops (observed `63 80`), so a role with an idle event means finished.
@@ -55,6 +70,7 @@ data class GroupState(
  */
 object CaipDecoder {
     private const val OPCODE_UPDATE_FRIENDLY_NAME = 0x42
+    const val OPCODE_ACKNOWLEDGE = 0xD1
     private const val OPCODE_DMC_EVENT = 0x63
     private const val OPCODE_DMC_GROUP_INFO = 0xD5
     private const val OPCODE_DMC_MEMBER_LIST = 0xD7
@@ -77,6 +93,9 @@ object CaipDecoder {
         while (i < bytes.size) {
             val opcode = bytes[i].toInt() and 0xFF
             val length = when {
+                opcode == OPCODE_ACKNOWLEDGE && i + 1 < bytes.size ->
+                    // [0xD1][acknowledged opcode][result], plus [length][sequence] for member lists and member info
+                    if ((bytes[i + 1].toInt() and 0xFF) == OPCODE_DMC_MEMBER_LIST || (bytes[i + 1].toInt() and 0xFF) == OPCODE_DMC_MEMBER_INFO) 5 else 3
                 opcode == OPCODE_UPDATE_FRIENDLY_NAME && i + 1 < bytes.size -> 2 + (bytes[i + 1].toInt() and 0xFF)
                 opcode == OPCODE_DMC_MEMBER_LIST && i + 3 < bytes.size ->
                     4 + MEMBER_LENGTH * (bytes[i + 3].toInt() and 0xFF)
@@ -118,6 +137,7 @@ object CaipDecoder {
     private fun groupInfo(state: GroupState, frame: ByteArray): GroupState {
         if (frame.size < 19) return state
         return state.copy(
+            groupInfoHex = hex(frame),
             groupSize = frame[18].toInt() and 0xFF,
             nodeId = frame[17].toInt() and 0xFF,
             creatorAddress = address(frame, 9),
@@ -134,7 +154,8 @@ object CaipDecoder {
             GroupMember(address(frame, at), frame[at + 6].toInt() and 0xFF)
         }
         val merged = if (sequence == 0) parsed else (state.members + parsed).distinctBy { it.id }
-        return state.copy(members = merged)
+        val frames = if (sequence == 0) mapOf(0 to hex(frame)) else state.memberFrames + (sequence to hex(frame))
+        return state.copy(members = merged, memberFrames = frames, memberTotal = frame[2].toInt() and 0xFF)
     }
 
     /** [1..4] unknown, [5..10] member address, [11] name length, [12..] name. */
@@ -144,6 +165,17 @@ object CaipDecoder {
         val name = String(frame, 12, length, Charsets.UTF_8).trimEnd('\u0000')
         return if (name.isEmpty()) state else state.copy(names = state.names + (address(frame, 5) to name))
     }
+
+    private fun hex(frame: ByteArray) = frame.joinToString(" ") { "%02X".format(it) }
+
+    /** Sequence numbers of the member-list frames in [bytes]; each must be acknowledged for the headset to send the next. */
+    fun memberListSequences(bytes: ByteArray): List<Int> =
+        split(bytes).filter { it.size >= 4 && (it[0].toInt() and 0xFF) == OPCODE_DMC_MEMBER_LIST }.map { it[1].toInt() and 0xFF }
+
+    /** Opcodes the headset acknowledged in [bytes]. */
+    fun acknowledgedOpcodes(bytes: ByteArray): List<Int> =
+        split(bytes).filter { it.size >= 3 && (it[0].toInt() and 0xFF) == OPCODE_ACKNOWLEDGE && it[2].toInt() == 0 }
+            .map { it[1].toInt() and 0xFF }
 
     /** Addresses arrive least-significant byte first; show them the way Android does. */
     private fun address(frame: ByteArray, at: Int): String =

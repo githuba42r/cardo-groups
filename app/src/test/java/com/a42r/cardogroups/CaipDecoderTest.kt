@@ -1,6 +1,8 @@
 package com.a42r.cardogroups
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /** Frames below were captured from a PACKTALK Edge that is member (node 2) of a group of 9. */
@@ -103,5 +105,46 @@ class CaipDecoderTest {
         val state = CaipDecoder.decodeAll(GroupState(), bytes)
         assertEquals("PT EDGE", state.friendlyName)
         assertEquals(GroupRole.MASTER, state.pairingRole)
+    }
+
+    private fun frame(hex: String) = CaipPackets.fromHex(hex)
+
+    @Test
+    fun keepsRawFramesAndKnowsWhenAGroupIsComplete() {
+        val info = "D5 52 21 00 00 33 0F 00 00 99 59 99 9B 0A 00 07 01 02 02"
+        val list = "D7 00 02 02 99 59 99 9B 0A 00 00 91 AF AC 9B 0A 00 01"
+        val state = CaipDecoder.decodeAll(GroupState(), frame(info) + frame(list))
+        assertEquals(info, state.groupInfoHex)
+        assertEquals("52210000", state.callId)
+        assertTrue(state.isComplete)
+    }
+
+    @Test
+    fun partialMemberListIsNotComplete() {
+        val info = "D5 52 21 00 00 33 0F 00 00 99 59 99 9B 0A 00 07 01 02 09"
+        val list = "D7 00 09 01 99 59 99 9B 0A 00 00"
+        val state = CaipDecoder.decodeAll(GroupState(), frame(info) + frame(list))
+        assertFalse(state.isComplete)
+    }
+
+    @Test
+    fun laterSequencesAreMergedAndKept() {
+        val info = "D5 52 21 00 00 33 0F 00 00 99 59 99 9B 0A 00 07 01 02 02"
+        val first = "D7 00 02 01 99 59 99 9B 0A 00 00"
+        val second = "D7 01 02 01 91 AF AC 9B 0A 00 01"
+        val state = CaipDecoder.decodeAll(GroupState(), frame(info) + frame(first) + frame(second))
+        assertEquals(2, state.memberFrames.size)
+        assertTrue(state.isComplete)
+    }
+
+    @Test
+    fun readsAcknowledgements() {
+        assertEquals(listOf(0xD5), CaipDecoder.acknowledgedOpcodes(frame("D1 D5 00")))
+        assertEquals(listOf(0xD7, 0xD5), CaipDecoder.acknowledgedOpcodes(frame("D1 D7 00 01 00 D1 D5 00")))
+    }
+
+    @Test
+    fun memberListSequencesAreFound() {
+        assertEquals(listOf(0), CaipDecoder.memberListSequences(frame("D7 00 09 01 99 59 99 9B 0A 00 00")))
     }
 }

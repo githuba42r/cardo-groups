@@ -23,4 +23,14 @@ class CaipPacketsTest {
     fun getFriendlyNameIsJustTheOpcode() {
         assertEquals("04", CaipPackets.hex(CaipPackets.getFriendlyName))
     }
+
+    @Test
+    fun acknowledgeSequenceMatchesTheStockFormat() {
+        assertEquals("D1 D7 00 01 02", CaipPackets.hex(CaipPackets.acknowledgeSequence(0xD7, 2)))
+    }
+
+    @Test
+    fun hexRoundTrips() {
+        assertEquals("D5 52 0A", CaipPackets.hex(CaipPackets.fromHex("D5 52 0A")))
+    }
 }

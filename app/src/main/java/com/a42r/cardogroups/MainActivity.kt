@@ -69,6 +69,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         binding.startGroup.setOnClickListener { send(CaipPackets.startGroup, "Group started: ask riders to tap Join") }
         binding.addRiders.setOnClickListener { send(CaipPackets.addRiders, "Adding riders: ask them to tap Join") }
         binding.joinGroup.setOnClickListener { send(CaipPackets.joinGroup, "Joining: waiting for the group leader") }
+        binding.switchGroup.setOnClickListener { showGroupPicker() }
         binding.menu.setOnClickListener { view ->
             PopupMenu(this, view).apply {
                 menuInflater.inflate(R.menu.menu_main, menu)
@@ -123,6 +124,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         val idle = !group.isPairing
         binding.startGroup.isEnabled = idle
         binding.joinGroup.isEnabled = idle
+        binding.switchGroup.isEnabled = idle && connected
         binding.addRiders.isEnabled = idle && connected && group.groupRole == GroupRole.MASTER
         renderPairing()
         renderMembers()
@@ -228,6 +230,58 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     private fun startAndBind() {
         CardoService.start(this)
         bindService(Intent(this, CardoService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
+    }
+
+    /** Lists the groups this headset has been in. Tap one to switch to it; press and hold to forget it. */
+    private fun showGroupPicker() {
+        val s = service ?: return
+        val groups = s.rememberedGroups()
+        if (groups.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.switch_title)
+                .setMessage(R.string.switch_none)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return
+        }
+        val labels = groups.map { g ->
+            val leader = g.names[g.creatorAddress] ?: g.creatorAddress
+            val seen = android.text.format.DateUtils.getRelativeTimeSpanString(g.lastSeenMs)
+            val current = if (g.callId == group.callId) " · ${getString(R.string.switch_current)}" else ""
+            "${getString(R.string.group_label, g.size, leader)}\n$seen$current"
+        }
+        lateinit var dialog: AlertDialog
+        dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.switch_title)
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (groups[which].callId != group.callId) confirmSwitch(groups[which])
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+        dialog.show()
+        dialog.listView.setOnItemLongClickListener { _, _, which, _ ->
+            dialog.dismiss()
+            AlertDialog.Builder(this)
+                .setTitle(R.string.switch_forget)
+                .setMessage(R.string.switch_forget_message)
+                .setPositiveButton(R.string.switch_forget) { _, _ -> s.forgetGroup(groups[which].callId) }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+            true
+        }
+    }
+
+    private fun confirmSwitch(target: RememberedGroup) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.switch_confirm_title)
+            .setMessage(R.string.switch_confirm_message)
+            .setPositiveButton(R.string.switch_action) { _, _ ->
+                service?.switchToGroup(target) { result ->
+                    onStatus(result.fold({ getString(R.string.switched) }, { "Switch failed: ${it.message}" }))
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun showHelp() {

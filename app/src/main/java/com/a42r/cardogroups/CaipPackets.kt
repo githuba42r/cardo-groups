@@ -37,6 +37,15 @@ object CaipPackets {
         return byteArrayOf(OPCODE_SET_FRIENDLY_NAME.toByte(), bytes.size.toByte()) + bytes
     }
 
+    /**
+     * Acknowledge: [0xD1][acknowledged opcode][result 0 = OK][length 1][sequence]. The headset sends the next member-list
+     * sequence only after the previous one is acknowledged.
+     */
+    fun acknowledgeSequence(opcode: Int, sequence: Int) =
+        byteArrayOf(0xD1.toByte(), opcode.toByte(), 0, 1, sequence.toByte())
+
+    fun fromHex(hex: String): ByteArray = hex.trim().split(" ").map { it.toInt(16).toByte() }.toByteArray()
+
     private fun control(event: Int, extra: ByteArray = ByteArray(0)): ByteArray =
         byteArrayOf(OPCODE_CONTROL.toByte(), (event shr 8).toByte(), event.toByte(), extra.size.toByte()) + extra
 

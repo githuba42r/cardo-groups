@@ -8,6 +8,7 @@ taps to start a group or add a rider. This one has three square icon buttons.
 | Start group | Make this headset the group leader and open pairing |
 | Add riders | Reopen pairing on an existing group (leader only, greyed otherwise) |
 | Join group | Make this headset a member and join a nearby leader |
+| Switch group | List remembered groups and switch back to one (experimental, see Status) |
 
 While the headset is pairing, all three buttons are disabled and a modal says what is happening ("New group created,
 waiting for riders to join" or "Joining a group"). The modal has a Stop button that cancels pairing.
@@ -28,7 +29,7 @@ waiting for riders to join" or "Joining a group"). The modal has a Stop button t
 ## Status
 
 Tested live on a PACKTALK EDGE with a Samsung S25: connect and bond, Start group, Stop, and decoding of the group state.
-Join and Add riders are implemented but not yet tested live, because they need a second headset. Only the Edge is
+Join, Add riders and Switch group are implemented but not yet tested live, because they need a second headset. Only the Edge is
 supported (CAIP64 protocol). Older CAIP9 headsets are not.
 
 ## Requirements

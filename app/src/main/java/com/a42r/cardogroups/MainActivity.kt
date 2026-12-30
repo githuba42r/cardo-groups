@@ -12,7 +12,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
-import android.view.View
+import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -36,7 +36,6 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             val s = (binder as CardoService.LocalBinder).service
             service = s
             s.addListener(this@MainActivity)
-            binding.log.text = s.logLines.joinToString("\n", postfix = if (s.logLines.isEmpty()) "" else "\n")
             group = s.groupState
             onStatus(s.status)
             refreshHeadsetName()
@@ -69,6 +68,15 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         binding.addRiders.setOnClickListener { send(CaipPackets.addRiders, "Adding riders: ask them to tap Join") }
         binding.joinGroup.setOnClickListener { send(CaipPackets.joinGroup, "Joining: waiting for the group leader") }
         binding.changeHeadset.setOnClickListener { showHeadsetChooser() }
+        binding.menu.setOnClickListener { view ->
+            PopupMenu(this, view).apply {
+                menuInflater.inflate(R.menu.menu_main, menu)
+                setOnMenuItemClickListener {
+                    if (it.itemId == R.id.menu_log) startActivity(Intent(this@MainActivity, LogActivity::class.java))
+                    true
+                }
+            }.show()
+        }
 
         if (hasBluetoothPermission()) startAndBind() else permissionRequest.launch(requestedPermissions())
     }
@@ -147,10 +155,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             .also { it.show() }
     }
 
-    override fun onLog(line: String) {
-        binding.log.append(line + "\n")
-        binding.logScroll.post { binding.logScroll.fullScroll(View.FOCUS_DOWN) }
-    }
+    override fun onLog(line: String) = Unit
 
     private fun requestedPermissions(): Array<String> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

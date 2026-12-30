@@ -24,4 +24,7 @@
     <string name="cancel">Cancel</string>
     <string name="no_headsets">No paired Bluetooth devices found. Pair your headset in Android Bluetooth settings first.</string>
     <string name="permission_needed">Bluetooth permission is needed to talk to the headset.</string>
+    <string name="menu">Menu</string>
+    <string name="menu_log">Bluetooth log</string>
+    <string name="back">Back</string>
 </resources>

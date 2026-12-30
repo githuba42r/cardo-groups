@@ -76,7 +76,7 @@ info, 0xD9 remote member state, 0xDA.
 Single screen, three icon-only buttons (Start, Add riders, Join). Add riders is greyed unless the stored role is leader.
 While the headset is pairing all three are disabled and a modal explains what is happening (leader: new group created,
 waiting for riders; member: trying to join). The modal has a Stop button that sends the cancel packet. A foreground
-service remembers the last headset, scans for it over BLE and reconnects with a 3 s to 30 s backoff.
+service remembers the last headset, watches for its BLE advertisement with a low-power filtered scan and connects when it is seen (timed 3 s to 30 s retries only if scan permission is missing).
 
 ## Open items
 

@@ -267,7 +267,7 @@ class CardoService : Service() {
         main.post { requestConnect() }
     }
 
-    /** Tries to connect now; on failure keeps trying with backoff capped at [RETRY_MAX_MS], whether or not Android reports the headset as connected. */
+    /** Tries to connect now. On failure the presence scan (or, without scan permission, a backoff timer) triggers the next try. */
     private fun requestConnect() {
         val device = target ?: return
         if (pairingBlocked || connection.isConnected || !connecting.compareAndSet(false, true)) return
@@ -284,13 +284,19 @@ class CardoService : Service() {
             } catch (e: IOException) {
                 setStatus("Not connected: ${e.message}")
                 scheduleRetry()
+                main.post { updateScan() }
             } finally {
                 connecting.set(false)
             }
         }
     }
 
+    /**
+     * Polling the radio with connection attempts drains the battery, so when the presence scan is running the next
+     * attempt waits for the headset's advertisement. Timed retries are only the fallback when scanning is unavailable.
+     */
     private fun scheduleRetry() {
+        if (canScan()) return
         val delay = retryDelayMs
         retryDelayMs = (retryDelayMs * 2).coerceAtMost(RETRY_MAX_MS)
         main.removeCallbacks(retryConnect)
@@ -359,7 +365,7 @@ class CardoService : Service() {
         private const val CHANNEL_ID = "headset"
         private const val NOTIFICATION_ID = 1
         private const val MAX_LOG_LINES = 200
-        private const val ADVERT_RETRY_GAP_MS = 3_000L
+        private const val ADVERT_RETRY_GAP_MS = 5_000L
         private const val RETRY_MIN_MS = 3_000L
         private const val RETRY_MAX_MS = 30_000L
 

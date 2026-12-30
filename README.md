@@ -14,8 +14,10 @@ waiting for riders to join" or "Joining a group"). The modal has a Stop button t
 
 ## Features
 
-- Remembers the last headset and reconnects automatically. A foreground service scans for it over BLE and retries with a
-  3 s to 30 s backoff, including after a reboot.
+- Remembers the last headset and reconnects automatically. A foreground service passively watches for its BLE
+  advertisement (a hardware-filtered low-power scan) and connects only when it is seen, so there is no polling of
+  connection attempts. It also starts after a reboot.
+- The Bluetooth log (every packet sent and received) is under the menu at the top left.
 - If no headset is saved, shows a list of nearby and paired devices to choose from (Cardo devices first).
 - Status line shows the connection and the headset's role, for example "Connected (BLE) · Group leader of 3".
 - **BLE only.** It never opens classic call or media profiles, so it does not compete with another device (such as a

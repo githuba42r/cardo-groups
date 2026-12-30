@@ -3,6 +3,10 @@
         android:id="@+id/menu_change"
         android:title="@string/menu_change" />
     <item
+        android:id="@+id/menu_auto_reconnect"
+        android:checkable="true"
+        android:title="@string/menu_auto_reconnect" />
+    <item
         android:id="@+id/menu_settings"
         android:title="@string/menu_settings" />
     <item

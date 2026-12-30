@@ -73,8 +73,10 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         binding.menu.setOnClickListener { view ->
             PopupMenu(this, view).apply {
                 menuInflater.inflate(R.menu.menu_main, menu)
+                menu.findItem(R.id.menu_auto_reconnect).isChecked = service?.autoReconnect ?: true
                 setOnMenuItemClickListener {
                     when (it.itemId) {
+                        R.id.menu_auto_reconnect -> service?.setAutoReconnect(!it.isChecked)
                         R.id.menu_change -> showHeadsetChooser()
                         R.id.menu_settings -> startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
                         R.id.menu_help -> showHelp()

@@ -77,7 +77,7 @@ class CardoService : Service() {
     @Volatile var groupState = GroupState()
         private set
     private var retryDelayMs = RETRY_MIN_MS
-    private val retryConnect = Runnable { requestConnect() }
+    private val retryConnect = Runnable { autoConnect() }
 
     private val bluetoothEvents = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -122,7 +122,7 @@ class CardoService : Service() {
         )
         restoreTarget()
         scanConnectedDevices()
-        requestConnect()
+        autoConnect()
         updateScan()
     }
 
@@ -252,7 +252,7 @@ class CardoService : Service() {
             adoptTarget(device)
         }
         retryDelayMs = RETRY_MIN_MS
-        requestConnect()
+        autoConnect()
     }
 
     private fun onDeviceGone(device: BluetoothDevice) {
@@ -295,7 +295,7 @@ class CardoService : Service() {
     /** Scan for the headset's advertisements only while we have a headset and no link. */
     private fun updateScan() {
         val device = target
-        if (device == null || connection.isConnected || !canScan()) {
+        if (device == null || !autoReconnect || connection.isConnected || !canScan()) {
             scanner.stop()
         } else {
             scanner.start(device.address)
@@ -310,7 +310,25 @@ class CardoService : Service() {
     private fun onHeadsetAdvertising() {
         val now = System.currentTimeMillis()
         if (now - lastAttemptMs < ADVERT_RETRY_GAP_MS) return
-        main.post { requestConnect() }
+        main.post { autoConnect() }
+    }
+
+    /** Whether the service connects to the headset by itself when it shows up. Buttons still connect on demand. */
+    val autoReconnect: Boolean get() = CardoDevices.autoReconnect(this)
+
+    fun setAutoReconnect(enabled: Boolean) {
+        CardoDevices.setAutoReconnect(this, enabled)
+        if (enabled) {
+            retryDelayMs = RETRY_MIN_MS
+            autoConnect()
+        } else {
+            main.removeCallbacks(retryConnect)
+        }
+        updateScan()
+    }
+
+    private fun autoConnect() {
+        if (autoReconnect) requestConnect()
     }
 
     /** Tries to connect now. On failure the presence scan (or, without scan permission, a backoff timer) triggers the next try. */
@@ -343,7 +361,7 @@ class CardoService : Service() {
      * attempt waits for the headset's advertisement. Timed retries are only the fallback when scanning is unavailable.
      */
     private fun scheduleRetry() {
-        if (canScan()) return
+        if (!autoReconnect || canScan()) return
         val delay = retryDelayMs
         retryDelayMs = (retryDelayMs * 2).coerceAtMost(RETRY_MAX_MS)
         main.removeCallbacks(retryConnect)

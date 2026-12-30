@@ -38,4 +38,13 @@ object CardoDevices {
         names.forEach { (address, name) -> edit.putString(KEY_MEMBER_NAME + address.uppercase(), name) }
         edit.apply()
     }
+
+    private const val KEY_AUTO_RECONNECT = "auto_reconnect"
+
+    fun autoReconnect(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_AUTO_RECONNECT, true)
+
+    fun setAutoReconnect(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_AUTO_RECONNECT, enabled).apply()
+    }
 }

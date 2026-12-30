@@ -138,7 +138,11 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         binding.membersScroll.visibility = if (show) View.VISIBLE else View.GONE
         binding.members.removeAllViews()
         if (!show) return
-        binding.membersTitle.text = getString(R.string.members_title, group.groupSize ?: roster.rows.size)
+        val count = group.groupSize ?: roster.rows.size
+        val groupName = group.callId?.let { s?.groupName(it) }
+        binding.membersTitle.text = if (groupName != null) "$groupName ($count)" else getString(R.string.members_title, count)
+        // Tap the heading to name or rename this group.
+        binding.membersTitle.setOnClickListener { group.callId?.let(::askGroupName) }
         roster.rows.forEach { binding.members.addView(memberRow(it)) }
         if (roster.unreported > 0) {
             binding.members.addView(TextView(this).apply {
@@ -276,10 +280,13 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             return
         }
         val labels = groups.map { g ->
-            val leader = g.names[g.creatorAddress] ?: g.creatorAddress
+            val leader = s.customMemberName(g.creatorAddress) ?: g.names[g.creatorAddress] ?: s.cachedMemberName(g.creatorAddress)
+                ?: getString(R.string.member_unnamed).lowercase()
             val seen = android.text.format.DateUtils.getRelativeTimeSpanString(g.lastSeenMs)
             val current = if (g.callId == group.callId) " · ${getString(R.string.switch_current)}" else ""
-            "${getString(R.string.group_label, g.size, leader)}\n$seen$current"
+            val label = getString(R.string.group_label, g.size, leader)
+            val name = s.groupName(g.callId)
+            if (name != null) "$name\n$label · $seen$current" else "$label\n$seen$current"
         }
         lateinit var dialog: AlertDialog
         dialog = AlertDialog.Builder(this)
@@ -292,14 +299,44 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         dialog.show()
         dialog.listView.setOnItemLongClickListener { _, _, which, _ ->
             dialog.dismiss()
+            val picked = groups[which]
             AlertDialog.Builder(this)
-                .setTitle(R.string.switch_forget)
-                .setMessage(R.string.switch_forget_message)
-                .setPositiveButton(R.string.switch_forget) { _, _ -> s.forgetGroup(groups[which].callId) }
-                .setNegativeButton(R.string.cancel, null)
+                .setItems(arrayOf(getString(R.string.group_rename), getString(R.string.switch_forget))) { _, action ->
+                    if (action == 0) askGroupName(picked.callId) else confirmForget(picked)
+                }
                 .show()
             true
         }
+    }
+
+    private fun confirmForget(group: RememberedGroup) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.switch_forget)
+            .setMessage(R.string.switch_forget_message)
+            .setPositiveButton(R.string.switch_forget) { _, _ -> service?.forgetGroup(group.callId) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /** Names a group. The name is kept on the phone against the group's id; blank removes it. */
+    private fun askGroupName(callId: String) {
+        val s = service ?: return
+        val input = android.widget.EditText(this).apply {
+            setText(s.groupName(callId).orEmpty())
+            setSelection(text.length)
+            hint = getString(R.string.group_name_hint)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(30))
+            setSingleLine()
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.group_name_title)
+            .setView(input, 48, 16, 48, 0)
+            .setPositiveButton(R.string.save) { _, _ ->
+                s.setGroupName(callId, input.text.toString())
+                renderMembers()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun confirmSwitch(target: RememberedGroup) {

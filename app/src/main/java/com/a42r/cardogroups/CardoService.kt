@@ -451,6 +451,10 @@ class CardoService : Service() {
 
     /** The headset reported its own name (or was renamed): remember it as the display name. */
     /** A member's name from an earlier session, if the headset ever reported it. */
+    fun groupName(callId: String): String? = CardoDevices.groupName(this, callId)
+
+    fun setGroupName(callId: String, name: String) = CardoDevices.saveGroupName(this, callId, name)
+
     fun customMemberName(address: String): String? = CardoDevices.customMemberName(this, address)
 
     fun setCustomMemberName(address: String, name: String) = CardoDevices.saveCustomMemberName(this, address, name)

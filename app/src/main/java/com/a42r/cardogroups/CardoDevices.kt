@@ -72,4 +72,16 @@ object CardoDevices {
         if (name.isBlank()) edit.remove(KEY_CUSTOM_NAME + address.uppercase()) else edit.putString(KEY_CUSTOM_NAME + address.uppercase(), name.trim())
         edit.apply()
     }
+
+    private const val KEY_GROUP_NAME = "group_name_"
+
+    /** A name the user gave a group, kept against the group's call id (the headset has no group names). */
+    fun groupName(context: Context, callId: String): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_GROUP_NAME + callId, null)
+
+    fun saveGroupName(context: Context, callId: String, name: String) {
+        val edit = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        if (name.isBlank()) edit.remove(KEY_GROUP_NAME + callId) else edit.putString(KEY_GROUP_NAME + callId, name.trim())
+        edit.apply()
+    }
 }

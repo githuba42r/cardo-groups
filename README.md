@@ -1,7 +1,10 @@
 # Cardo Groups
 
 A one-screen Android app for managing groups on a Cardo PACKTALK EDGE headset. The stock Cardo Connect app takes too many
-taps to start a group or add a rider. This one has three square icon buttons.
+taps to start a group or add a rider. This one has four square icon buttons.
+
+**Download:** [latest release](https://github.com/githuba42r/cardo-groups/releases/latest) (signed APK, sideload it on
+Android 8.0 or newer).
 
 | Button | Action |
 |---|---|
@@ -10,28 +13,61 @@ taps to start a group or add a rider. This one has three square icon buttons.
 | Join group | Make this headset a member and join a nearby leader |
 | Switch group | List remembered groups and switch back to one (experimental, see Status) |
 
-While the headset is pairing, all three buttons are disabled and a modal says what is happening ("New group created,
+While the headset is pairing, all four buttons are disabled and a modal says what is happening ("New group created,
 waiting for riders to join" or "Joining a group"). The modal has a Stop button that cancels pairing.
 
 ## Features
 
-- Remembers the last headset and reconnects automatically. A foreground service passively watches for its BLE
-  advertisement (a hardware-filtered low-power scan) and connects only when it is seen, so there is no polling of
-  connection attempts. It also starts after a reboot.
-- Settings (menu): rename the headset, set its model, and back up or restore its settings.
-- Battery level (and charging) is shown on the main screen and in the notification, which also shows the connection mode and the group.
-- The Bluetooth log (every packet sent and received) is under the menu at the top left.
-- If no headset is saved, shows a list of nearby and paired devices to choose from (Cardo devices first).
-- Status line shows the connection and the headset's role, for example "Connected (BLE) · Group leader of 3".
-- **BLE, or the existing classic link.** If the headset is already connected to the phone for audio, the app uses that link. Otherwise it uses BLE only and never opens classic call or media profiles, so it does not compete with another device (such as a
-  helmet unit) that the headset uses for calls and audio. Pairing happens automatically on the first control write and
-  creates an LE-only bond.
+- **Title and status.** The title shows the headset model and name, for example "PT Edge: PhilG". The model is read from
+  the headset's serial number. The status line shows the connection and the group, for example
+  "Connected (BLE) · Group leader of 3", or "Waiting for PhilG" / "Auto connect off" when there is no link.
+- **Battery.** The level, and whether it is charging, is shown on the main screen and in the notification.
+- **Members.** The group's members are listed under the buttons, you first and then the leader. Riders the headset has
+  not named show as "Unknown" (greyed). Tap a rider to give them a name; it is remembered against their Bluetooth
+  address and used in later groups.
+- **Groups.** Complete groups (group info and all members) are remembered. Tap the group heading to name or rename the
+  current group. Switch group lists the remembered groups, and long-pressing one renames or forgets it.
+- **Notification.** Shown only while the headset is connected: the headset title, the connection mode, the group (its
+  name, or "Group member of N") and the battery.
+- **Menu** (top left): Change headset, an Auto reconnect switch, Settings, How to use and the Bluetooth log.
+- **Auto reconnect.** On by default. A foreground service passively watches for the headset's BLE advertisement (a
+  hardware-filtered low-power scan) and connects only when it is seen, so there is no polling of connection attempts. It
+  also starts after a reboot. Turning it off disconnects from the headset and stops scanning, so Cardo Connect can use
+  the headset; the buttons still connect on demand.
+- **Settings.** Rename the headset (15 characters), and back up or restore its settings. A backup reads the headset's
+  configuration blocks (user config, volumes, ASR threshold, accessories and equalizer profiles) into the app, up to five
+  kept. Restore writes the newest backup back. Backups live in the app's data, so uninstalling the app deletes them.
+- **Bluetooth log.** Every packet sent and received, under the menu.
+- If no headset is saved, the app shows a list of nearby and paired devices to choose from (Cardo devices first).
+
+## How the app talks to the headset
+
+The app picks the transport each time it connects:
+
+- **Classic RFCOMM, over the headset's existing link to the phone.** If the headset is already connected to the phone
+  (for audio or hands-free), the app opens a classic Bluetooth RFCOMM socket on that paired connection. It connects in
+  about half a second and carries the same frames as BLE.
+- **BLE, when the headset is connected to another device.** If the headset is not connected to the phone, for example
+  because it is paired to a helmet unit such as a MotoEye for calls and audio, the app uses BLE only. It never opens call
+  or media profiles, so it does not take audio away from the other device. Pairing happens automatically on the first
+  control write and creates an LE-only bond.
+
+## Supported headsets
+
+| Headset | Support |
+|---|---|
+| PACKTALK EDGE (CAIP64) | Tested: connect, groups, battery, rename, backup |
+| PACKTALK SLIM, PACKTALK BOLD | **Untested.** Probably not working: Cardo Connect handles these through its older protocol code, and this app only speaks the newer CAIP64 protocol the Edge uses. |
+| Older CAIP9 headsets (FREECOM, SPIRIT and similar) | Not supported |
+
+If you try a Slim or Bold, the Bluetooth log shows what the headset answers. Model names are recognised from the factory
+name, so the title may still say "PT Slim" or "PT Bold" even if control does not work.
 
 ## Status
 
-Tested live on a PACKTALK EDGE with a Samsung S25: connect and bond, Start group, Stop, and decoding of the group state.
-Join, Add riders and Switch group are implemented but not yet tested live, because they need a second headset. Only the Edge is
-supported (CAIP64 protocol). Older CAIP9 headsets are not.
+Tested live on a PACKTALK EDGE with a Samsung S25: connect over BLE and RFCOMM, Start group, Stop, group state decoding,
+member lists, remembered groups, renaming the headset, battery and settings backup. Join, Add riders, Switch group and
+settings restore are implemented but not yet tested live, because they need a second headset or write to the headset.
 
 ## Requirements
 
@@ -76,8 +112,9 @@ by hand from the Actions tab. Signing uses the repository secrets `KEYSTORE_BASE
 
 ## First run
 
-1. Put the headset in range and turn it on. Do **not** pair it in Android Settings; that creates a dual-mode bond that
-   connects call and media audio.
+1. Put the headset in range and turn it on. If the headset is used with another device for audio, do **not** pair it in
+   Android Settings; that creates a dual-mode bond that connects call and media audio, and the app then uses RFCOMM
+   instead of BLE.
 2. Open the app and grant the permissions. Pick the headset from the list if it is not found automatically.
 3. The first control command makes Android show a pairing prompt. Accept it.
 4. Tap a button.
@@ -90,7 +127,7 @@ app/src/main/java/com/a42r/cardogroups/
   CardoService.kt        foreground service: connection, retry, BLE presence scan, bond handling
   CardoConnection.kt     tries transports, sends the subscribe packet, logs traffic
   BleTransport.kt        BLE GATT transport (write CD007F81, notify CD007F82)
-  RfcommTransport.kt     classic RFCOMM transport (kept, currently unused)
+  RfcommTransport.kt     classic RFCOMM transport, used when the headset already has a classic link to the phone
   BlePresenceScanner.kt  low-power scan to detect the saved headset
   CardoDiscovery.kt      one-shot scan used by the chooser
   CaipPackets.kt         outbound control packets
@@ -113,7 +150,7 @@ repository.
 - **Pairing declined:** tap any button to try again and accept the prompt.
 - **Audio jumps to the headset:** the headset is bonded in Android Settings. Forget it there and let the app re-pair it.
 - **Add riders greyed out:** this headset is not the group leader. Only the leader can add riders.
-- The log at the bottom of the screen shows every packet sent and received. The same lines go to logcat under the tag
+- The Bluetooth log (menu, top left) shows every packet sent and received. The same lines go to logcat under the tag
   `CardoGroups`.
 
 ## Disclaimer

@@ -7,6 +7,14 @@ package com.a42r.cardogroups
 object CardoModel {
     private val FAMILY = Regex("^(PT|PACKTALK|FREECOM|SPIRIT)\\s+(.+)$", RegexOption.IGNORE_CASE)
 
+    /** Model by the first two letters of the serial number; read from Cardo Connect, which lists only these. */
+    private val SERIAL_PREFIX = mapOf(
+        "PT" to "PT Edge", "PH" to "PT Edge Honda", "PD" to "PT Edge Ducati", "KP" to "PT Edge KTM",
+        "SI" to "PT Edge Simpson", "OR" to "PT ORV", "LC" to "UCS Lite", "DD" to "Flow Lite",
+    )
+
+    fun fromSerial(serial: String?): String? = serial?.take(2)?.uppercase()?.let(SERIAL_PREFIX::get)
+
     /** "PT EDGE" gives "PT Edge", "PACKTALK BOLD" gives "PT Bold", "FREECOM 4X" gives "Freecom 4X"; null if not a model name. */
     fun parse(name: String?): String? {
         val match = FAMILY.matchEntire(name?.trim() ?: return null) ?: return null

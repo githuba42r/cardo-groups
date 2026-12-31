@@ -55,9 +55,6 @@
     <string name="switch_forget_message">Remove this group from the list? It does not change your headset.</string>
     <string name="group_label">Group of %1$d · led by %2$s</string>
     <string name="menu_auto_reconnect">Auto reconnect</string>
-    <string name="headset_model_label">Headset model</string>
-    <string name="headset_model_hint">Model, e.g. PT Edge</string>
-    <string name="model_saved">Model saved</string>
     <string name="group_name_title">Name this group</string>
     <string name="group_name_hint">Group name</string>
     <string name="group_rename">Rename</string>

@@ -79,6 +79,7 @@ object CaipDecoder {
     private const val OPCODE_UPDATE_PARAM = 0x40
 
     private const val OPCODE_UPDATE_FRIENDLY_NAME = 0x42
+    private const val OPCODE_UPDATE_SERIAL_NUMBER = 0x43
     const val OPCODE_ACKNOWLEDGE = 0xD1
     private const val OPCODE_DMC_EVENT = 0x63
     private const val OPCODE_DMC_GROUP_INFO = 0xD5
@@ -106,6 +107,7 @@ object CaipDecoder {
                 opcode == OPCODE_ACKNOWLEDGE && i + 1 < bytes.size ->
                     // [0xD1][acknowledged opcode][result], plus [length][sequence] for member lists and member info
                     if ((bytes[i + 1].toInt() and 0xFF) == OPCODE_DMC_MEMBER_LIST || (bytes[i + 1].toInt() and 0xFF) == OPCODE_DMC_MEMBER_INFO) 5 else 3
+                opcode == OPCODE_UPDATE_SERIAL_NUMBER && i + 1 < bytes.size -> 2 + (bytes[i + 1].toInt() and 0xFF) + 6
                 opcode == OPCODE_UPDATE_FRIENDLY_NAME && i + 1 < bytes.size -> 2 + (bytes[i + 1].toInt() and 0xFF)
                 opcode == OPCODE_DMC_MEMBER_LIST && i + 3 < bytes.size ->
                     4 + MEMBER_LENGTH * (bytes[i + 3].toInt() and 0xFF)
@@ -181,6 +183,13 @@ object CaipDecoder {
         split(bytes).lastOrNull { it.size >= 2 && (it[0].toInt() and 0xFF) == OPCODE_BATTERY }?.let {
             val value = it[1].toInt() and 0xFF
             Battery(percent = (value and 0x7F).coerceAtMost(100), charging = value and 0x80 != 0)
+        }
+
+    /** The serial number from UpdateSerialNumber: [0x43][length][serial][6-byte address]. Its first two letters give the model. */
+    fun serialNumber(bytes: ByteArray): String? =
+        split(bytes).lastOrNull { it.size >= 3 && (it[0].toInt() and 0xFF) == OPCODE_UPDATE_SERIAL_NUMBER }?.let {
+            val length = minOf(it[1].toInt() and 0xFF, it.size - 2)
+            String(it, 2, length, Charsets.UTF_8).filter { c -> !c.isISOControl() }.ifEmpty { null }
         }
 
     /** Config records in [bytes]: [0x40][length][type][payload...], for replies to a single-type request. */

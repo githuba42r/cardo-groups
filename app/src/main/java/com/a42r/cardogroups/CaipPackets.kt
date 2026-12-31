@@ -8,6 +8,7 @@ object CaipPackets {
     private const val OPCODE_CONTROL = 0x30
     private const val OPCODE_SERVICE_SET = 0x22
     private const val OPCODE_GET_FRIENDLY_NAME = 0x04
+    private const val OPCODE_GET_SERIAL_NUMBER = 0x02
     private const val OPCODE_SET_FRIENDLY_NAME = 0x12
 
     /** The stock app limits the headset name to 15 characters. */
@@ -28,6 +29,8 @@ object CaipPackets {
      * [specific bits 15..8 = 0xFF][specific bit 7 = 0x80]. This makes the headset push group role/members.
      */
     val subscribeToServices = byteArrayOf(OPCODE_SERVICE_SET.toByte(), 0xF1.toByte(), 0xFF.toByte(), 0x80.toByte())
+
+    val getSerialNumber = byteArrayOf(OPCODE_GET_SERIAL_NUMBER.toByte())
 
     val getFriendlyName = byteArrayOf(OPCODE_GET_FRIENDLY_NAME.toByte())
 

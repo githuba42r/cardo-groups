@@ -66,6 +66,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Or open the folder in Android Studio and run the `app` configuration.
 
+## Releases
+
+Pushing to `master` runs `.github/workflows/release.yml`: it picks the next version from conventional commits (`feat` is
+minor, `fix`/`perf` is patch, `!` is major), tags it and publishes a signed APK as a GitHub Release. It can also be run
+by hand from the Actions tab. Signing uses the repository secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` and
+`KEY_PASSWORD`; `scripts/setup-gh-secrets.sh` creates them from the local keystore. A signed local build:
+`./gradlew assembleRelease -PkeystoreProperties=/path/to/keystore.properties`.
+
 ## First run
 
 1. Put the headset in range and turn it on. Do **not** pair it in Android Settings; that creates a dual-mode bond that

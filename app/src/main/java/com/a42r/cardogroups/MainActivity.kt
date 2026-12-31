@@ -106,6 +106,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
 
     override fun onGroup(state: GroupState) {
         group = state
+        refreshHeadsetName()
         renderStatus()
     }
 

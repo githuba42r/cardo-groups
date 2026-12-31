@@ -85,12 +85,6 @@ class CardoService : Service() {
 
     val model: String? get() = target?.let { CardoDevices.model(this, it.address) }
 
-    /** Sets the model by hand, for a headset that was renamed before its model could be read. */
-    fun setModel(model: String) {
-        val address = target?.address ?: return
-        if (model.isBlank()) CardoDevices.clearModel(this, address) else CardoDevices.saveModel(this, address, model.trim())
-    }
-
     /** Remembers the model if [name] is a factory model name; a renamed headset keeps the model it was first seen with. */
     private fun learnModel(name: String?) {
         val address = target?.address ?: return
@@ -136,6 +130,7 @@ class CardoService : Service() {
             onLog = ::log,
         )
         scanner = BlePresenceScanner(adapter, ::onHeadsetAdvertising, ::log)
+        refreshNotification()
         ContextCompat.registerReceiver(
             this, bluetoothEvents,
             IntentFilter().apply {
@@ -280,7 +275,7 @@ class CardoService : Service() {
         learnModel(targetName)
         learnModel(device.name)
         CardoDevices.saveLast(this, device.address, targetName)
-        setStatus("Waiting for ${targetName ?: device.address}")
+        setStatus(disconnectedStatus())
     }
 
     /** Same approach as Cardo Connect: ask the A2DP profile which devices are already connected. */
@@ -311,7 +306,7 @@ class CardoService : Service() {
         connection.close()
         resetGroup()
         clearBattery()
-        setStatus("Not connected")
+        setStatus(disconnectedStatus())
         scheduleRetry()
         updateScan()
     }
@@ -319,7 +314,7 @@ class CardoService : Service() {
     private fun onLinkClosed() {
         resetGroup()
         clearBattery()
-        setStatus("Not connected")
+        setStatus(disconnectedStatus())
         scheduleRetry()
         updateScan()
     }
@@ -376,6 +371,13 @@ class CardoService : Service() {
             autoConnect()
         } else {
             main.removeCallbacks(retryConnect)
+            // Let go of the headset so another app (such as Cardo Connect) can use its connection.
+            worker.execute {
+                connection.close()
+                resetGroup()
+                clearBattery()
+                setStatus(disconnectedStatus())
+            }
         }
         updateScan()
     }
@@ -400,7 +402,7 @@ class CardoService : Service() {
                 setStatus("Confirm the pairing request on your phone")
             } catch (e: IOException) {
                 log("Connect failed: ${e.message}")
-                setStatus("Not connected")
+                setStatus(disconnectedStatus())
                 scheduleRetry()
                 main.post { updateScan() }
             } finally {
@@ -426,12 +428,28 @@ class CardoService : Service() {
         setStatus("Connected (${connection.transportName})")
         updateScan()
         runCatching { connection.send(CaipPackets.getFriendlyName) }
+        // The model comes from the serial number. Writes are one at a time, so wait for the name request to finish.
+        main.postDelayed({
+            worker.execute {
+                runCatching { connection.send(CaipPackets.getSerialNumber) }.onFailure { log("Serial request failed: ${it.message}") }
+            }
+        }, 1500)
     }
 
     private fun onData(bytes: ByteArray) {
         // Empty parameter updates (40 00) carry nothing; ignore them so a burst cannot flood the log.
         if (bytes.size % 2 == 0 && bytes.indices.all { bytes[it].toInt() == if (it % 2 == 0) 0x40 else 0 }) return
         log("← ${CaipPackets.hex(bytes)}")
+        CaipDecoder.serialNumber(bytes)?.let { serial ->
+            val address = target?.address
+            val model = CardoModel.fromSerial(serial)
+            if (address != null && model != null && CardoDevices.model(this, address) != model) {
+                CardoDevices.saveModel(this, address, model)
+                log("Model: $model")
+                refreshNotification()
+                main.post { listeners.forEach { it.onGroup(groupState) } }
+            }
+        }
         CaipDecoder.acknowledgedOpcodes(bytes).forEach { acks.offer(it) }
         CaipDecoder.configRecords(bytes).forEach { configReplies.offer(it) }
         CaipDecoder.battery(bytes)?.let { report -> batteryTracker.onReport(System.currentTimeMillis(), report) }?.let { reading ->
@@ -571,15 +589,36 @@ class CardoService : Service() {
         }
     }
 
+    /** The status while there is no link: whether the app is waiting for the headset or has been told not to. */
+    private fun disconnectedStatus(): String = when {
+        !autoReconnect -> "Auto connect off"
+        target != null -> "Waiting for ${targetName ?: target?.address}"
+        else -> "Not connected"
+    }
+
     private fun setStatus(text: String) {
         status = text
         refreshNotification()
         main.post { listeners.forEach { it.onStatus(text) } }
     }
 
-    /** Rebuilds the notification from the current status, group and battery. */
+    /**
+     * Shows the notification only while the headset is connected: it is the foreground-service notification, so it is
+     * removed (and the service drops to background) when the link is down. If Android refuses to promote the service
+     * again from the background, the service just keeps running without a notification.
+     */
     private fun refreshNotification() {
-        main.post { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification()) }
+        main.post {
+            if (connection.isConnected) {
+                runCatching {
+                    ServiceCompat.startForeground(
+                        this, NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                    )
+                }.onFailure { log("Notification not shown: ${it.message}") }
+            } else {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            }
+        }
     }
 
     /** What the status line and notification say about the group: its name if it has one, otherwise the role. */

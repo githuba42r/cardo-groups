@@ -28,4 +28,17 @@ class CardoModelTest {
         assertEquals("PhilG", CardoModel.title(null, "PhilG"))
         assertEquals(null, CardoModel.title(null, null))
     }
+
+    @Test
+    fun modelFromSerial() {
+        assertEquals("PT Edge", CardoModel.fromSerial("PT12345678"))
+        assertEquals(null, CardoModel.fromSerial("ZZ1"))
+        assertEquals(null, CardoModel.fromSerial(null))
+    }
+
+    @Test
+    fun serialFrame() {
+        val frame = byteArrayOf(0x43, 4, 'P'.code.toByte(), 'T'.code.toByte(), '1'.code.toByte(), '2'.code.toByte(), 1, 2, 3, 4, 5, 6)
+        assertEquals("PT12", CaipDecoder.serialNumber(frame))
+    }
 }

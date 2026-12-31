@@ -1,0 +1,177 @@
+name: release
+
+# Cut a release on every push to master that contains something releasable.
+#
+#   plan     -> scripts/semver-bump.sh decides the bump from the conventional commits since the last
+#               release (feat = minor, fix/perf = patch, "!" or BREAKING CHANGE = major), commits
+#               version.properties and tags it
+#   build    -> release APK, signed when the keystore secrets are present (unsigned otherwise,
+#               which Android will not install)
+#   release  -> one GitHub Release carrying the APK, notes generated from the commits
+#
+# Docs/chore/style-only commits are not releasable: plan reports should_release=false and the
+# other jobs are skipped. Run the workflow by hand to force a bump.
+#
+# Repository secrets: KEYSTORE_BASE64 (base64 of the .jks), KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump (auto = derived from the commits)
+        type: choice
+        options: [auto, major, minor, patch]
+        default: auto
+      dry_run:
+        description: Build everything, but do not commit, tag or publish
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+# One release at a time; never cancel a release that is mid-flight.
+concurrency:
+  group: release-master
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.bump.outputs.should_release }}
+      version: ${{ steps.bump.outputs.version }}
+      code: ${{ steps.bump.outputs.code }}
+      tag: ${{ steps.bump.outputs.tag }}
+      sha: ${{ steps.bump.outputs.sha }}
+      dry_run: ${{ steps.bump.outputs.dry_run }}
+    steps:
+      # Always release from master. Full history: the bump script needs the commit that last
+      # touched version.properties.
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Configure the release commit identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - id: bump
+        name: Bump the version from the commits
+        env:
+          BUMP: ${{ inputs.bump || 'auto' }}
+          DRY_RUN: ${{ inputs.dry_run == true }}
+        run: |
+          args=()
+          if [ "$BUMP" != "auto" ]; then args+=("$BUMP"); fi
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          bash scripts/semver-bump.sh "${args[@]}"
+      - name: Summarise
+        env:
+          SHOULD_RELEASE: ${{ steps.bump.outputs.should_release }}
+          TAG: ${{ steps.bump.outputs.tag }}
+        run: |
+          if [ "$SHOULD_RELEASE" = "true" ]; then
+            echo "**Releasing ${TAG}**" >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "**No release** - nothing releasable since the last version bump." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run the unit tests
+        run: ./gradlew --no-daemon -Dorg.gradle.java.home="$JAVA_HOME" testDebugUnitTest
+      - name: Build the release APK (signed when the keystore secrets are present, unsigned otherwise)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        # gradle.properties pins a local JDK path; the command line overrides it for the runner.
+        run: ./gradlew --no-daemon -Dorg.gradle.java.home="$JAVA_HOME" assembleRelease
+      - name: Name the APK for the release
+        run: |
+          set -euo pipefail
+          src=""
+          for candidate in \
+            app/build/outputs/apk/release/app-release.apk \
+            app/build/outputs/apk/release/app-release-unsigned.apk; do
+            if [ -f "$candidate" ]; then src="$candidate"; break; fi
+          done
+          test -n "$src"
+          mkdir -p artifacts
+          cp "$src" "artifacts/cardo-groups-${VERSION}-release.apk"
+          echo "APK source: $src" >>"$GITHUB_STEP_SUMMARY"
+          case "$src" in *unsigned*) echo "::warning::No keystore secrets: the APK is unsigned and cannot be installed." ;; esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: artifacts/*.apk
+          if-no-files-found: error
+
+  release:
+    needs: [plan, build]
+    if: needs.plan.outputs.should_release == 'true' && needs.plan.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: artifacts
+      - name: Generate the release notes
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/notes.md"
+          # Commits since the previous release tag; fall back to recent history.
+          prev_tag=$(git tag --sort=-creatordate | grep -v "^${TAG}$" | head -1 || true)
+          commits=""
+          if [ -n "$prev_tag" ]; then
+            commits=$(git log "${prev_tag}..${TAG}" --pretty='- %s' 2>/dev/null | grep -v '^- chore(release)' || true)
+          fi
+          if [ -z "$commits" ]; then
+            commits=$(git log -10 --pretty='- %s' | grep -v '^- chore(release)' || true)
+          fi
+          [ -n "$commits" ] || commits='* (no commit-level notes)'
+          {
+            echo "# Cardo Groups ${VERSION}"
+            echo
+            echo "## Downloads"
+            echo
+            echo "* App APK: \`cardo-groups-${VERSION}-release.apk\` (sideload; for a PACKTALK EDGE)"
+            echo
+            echo "## Changes"
+            echo
+            printf '%s\n' "$commits"
+          } >"$notes"
+          cat "$notes" >>"$GITHUB_STEP_SUMMARY"
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" \
+            --verify-tag \
+            --title "Cardo Groups ${VERSION}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "artifacts/cardo-groups-${VERSION}-release.apk"

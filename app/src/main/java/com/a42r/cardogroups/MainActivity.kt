@@ -50,6 +50,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             onStatus(s.status)
             refreshHeadsetName()
             if (s.target == null && !chooserShown) showHeadsetChooser()
+            consumeUpdateRequest()
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -89,6 +90,10 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         }
         binding.mediaPlayPause.setOnLongClickListener { openMediaApp(); true }
         binding.mediaNext.setOnClickListener { mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) }
+        // With auto reconnect off nothing connects by itself: tapping the status line connects once.
+        binding.status.setOnClickListener {
+            if (service?.isLinkConnected == false) service?.connectOnDemand()
+        }
         binding.micMute.setOnClickListener {
             val s = service ?: return@setOnClickListener
             s.setMicMuted(!s.micMuted) { renderMute() }
@@ -260,8 +265,8 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         // While the headset is pairing nothing else may be started. Outside pairing, only a group leader can add
         // riders; the service resets the role to unknown when the link drops.
         val idle = !group.isPairing
-        binding.startGroup.isEnabled = idle
-        binding.joinGroup.isEnabled = idle
+        binding.startGroup.isEnabled = idle && connected
+        binding.joinGroup.isEnabled = idle && connected
         binding.switchGroup.isEnabled = idle && connected
         renderMute()
         binding.addRiders.isEnabled = idle && connected && group.groupRole == GroupRole.MASTER
@@ -392,6 +397,42 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         bindService(Intent(this, CardoService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
     }
 
+    /** Downloads the release APK and opens the system installer. */
+    private fun startUpdate(info: UpdateInfo) {
+        if (!Updates.ensureInstallAllowed(this)) {
+            Toast.makeText(this, R.string.update_allow, Toast.LENGTH_LONG).show()
+            return
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setMessage(getString(R.string.update_downloading, info.version))
+            .setCancelable(false)
+            .show()
+        Thread {
+            val file = runCatching { Updates.download(applicationContext, info) }.getOrNull()
+            runOnUiThread {
+                dialog.dismiss()
+                if (isDestroyed) return@runOnUiThread
+                if (file != null) Updates.install(this, file) else Toast.makeText(this, R.string.update_failed, Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
+    override fun onUpdate(update: UpdateInfo?) {}
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeUpdateRequest()
+    }
+
+    /** The notification's Update action opens the app with this extra; start the update once the service is bound. */
+    private fun consumeUpdateRequest() {
+        if (!intent.getBooleanExtra(EXTRA_UPDATE, false)) return
+        val update = service?.update ?: return
+        intent.removeExtra(EXTRA_UPDATE)
+        startUpdate(update)
+    }
+
     /** The hamburger menu. A popup window rather than a PopupMenu, so Auto reconnect can be a switch. */
     private fun showMenu(anchor: View) {
         val menu = PopupMenuBinding.inflate(layoutInflater)
@@ -407,6 +448,11 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         item(menu.menuChange) { showHeadsetChooser() }
         item(menu.menuSettings) { startActivity(Intent(this, SettingsActivity::class.java)) }
         item(menu.menuHelp) { showHelp() }
+        service?.update?.let { u ->
+            menu.menuUpdate.text = getString(R.string.menu_update, u.version)
+            menu.menuUpdate.visibility = View.VISIBLE
+            item(menu.menuUpdate) { startUpdate(u) }
+        }
         item(menu.menuAbout) { startActivity(Intent(this, AboutActivity::class.java)) }
         popup.showAsDropDown(anchor)
     }
@@ -558,7 +604,8 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         }
     }
 
-    private companion object {
-        const val DISCOVERY_MS = 6_000L
+    companion object {
+        const val EXTRA_UPDATE = "update"
+        private const val DISCOVERY_MS = 6_000L
     }
 }

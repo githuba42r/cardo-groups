@@ -9,6 +9,12 @@
     android:paddingBottom="8dp">
 
     <TextView
+        android:id="@+id/menuUpdate"
+        style="@style/MenuRow"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/menuChange"
         style="@style/MenuRow"
         android:text="@string/menu_change" />

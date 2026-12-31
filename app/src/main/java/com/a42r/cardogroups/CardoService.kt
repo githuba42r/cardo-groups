@@ -45,6 +45,7 @@ class CardoService : Service() {
         fun onGroup(state: GroupState)
         fun onBattery(battery: Battery?) {}
         fun onMute() {}
+        fun onUpdate(update: UpdateInfo?) {}
     }
 
     inner class LocalBinder : Binder() {
@@ -52,6 +53,23 @@ class CardoService : Service() {
     }
 
     private val main = Handler(Looper.getMainLooper())
+
+    /** A newer release on GitHub, or null. Checked at start and every few hours. */
+    @Volatile var update: UpdateInfo? = null
+        private set
+    private val updateCheck = object : Runnable {
+        override fun run() {
+            worker.execute {
+                val found = Updates.check()
+                main.post {
+                    update = found
+                    listeners.forEach { it.onUpdate(found) }
+                    refreshNotification()
+                }
+            }
+            main.postDelayed(this, UPDATE_CHECK_INTERVAL_MS)
+        }
+    }
     private val worker = Executors.newSingleThreadExecutor()
     private val listeners = CopyOnWriteArrayList<Listener>()
     private val connecting = AtomicBoolean(false)
@@ -191,6 +209,7 @@ class CardoService : Service() {
         super.onCreate()
         adapter = getSystemService(BluetoothManager::class.java).adapter
         createChannel()
+        main.post(updateCheck)
         ServiceCompat.startForeground(
             this, NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
         )
@@ -225,6 +244,7 @@ class CardoService : Service() {
     override fun onDestroy() {
         scanner.stop()
         main.removeCallbacks(chime)
+        main.removeCallbacks(updateCheck)
         alerts.shutdown()
         unregisterReceiver(bluetoothEvents)
         connection.close()
@@ -275,6 +295,13 @@ class CardoService : Service() {
             }
             onResult(result)
         }
+    }
+
+    /** Connects once now, even with auto reconnect off (tapping the status line). */
+    fun connectOnDemand() {
+        pairingBlocked = false
+        retryDelayMs = RETRY_MIN_MS
+        requestConnect()
     }
 
     private fun endPairingTimeout() {
@@ -882,14 +909,22 @@ class CardoService : Service() {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle(headsetTitle ?: getString(R.string.app_name))
             .setContentText(notificationText())
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .build()
+        update?.let {
+            val install = PendingIntent.getActivity(
+                this, 1, Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_UPDATE, true),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.setSubText(getString(R.string.notification_update, it.version))
+                .addAction(0, getString(R.string.update_action), install)
+        }
+        return builder.build()
     }
 
     companion object {
@@ -899,6 +934,7 @@ class CardoService : Service() {
         private const val MAX_LOG_LINES = 200
         private const val ACK_TIMEOUT_MS = 3_000L
         private const val CHIME_INTERVAL_MS = 30_000L
+        private const val UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
         private const val REVERT_GAP_MS = 2_500L
         private const val REVERT_RESET_MS = 30_000L
         private const val MAX_REVERTS = 3

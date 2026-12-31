@@ -92,4 +92,5 @@ dependencies {
     implementation(libs.androidx.constraintlayout)
 
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20231013")
 }

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.IBinder
+import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -68,6 +69,22 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
         super.onDestroy()
     }
 
+    private var hasBackup = false
+
+    /** Rename, backup and restore talk to the headset, so they are greyed out while it is not connected. */
+    private fun renderConnection() {
+        val s = service
+        val usable = s?.isLinkConnected == true && s.supportsSettings
+        binding.nameInput.isEnabled = usable
+        binding.saveName.isEnabled = usable
+        binding.backUpNow.isEnabled = usable
+        binding.restoreBackup.isEnabled = usable && hasBackup
+        binding.needsConnection.visibility = if (usable) View.GONE else View.VISIBLE
+        binding.needsConnection.setText(
+            if (s?.supportsSettings == false) R.string.settings_unsupported else R.string.settings_needs_connection,
+        )
+    }
+
     private fun showBackup() {
         val latest = service?.settingsBackups()?.firstOrNull()
         binding.backupInfo.text = if (latest == null) {
@@ -75,7 +92,8 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
         } else {
             getString(R.string.backup_last, android.text.format.DateUtils.getRelativeTimeSpanString(latest.createdMs), latest.params.size)
         }
-        binding.restoreBackup.isEnabled = latest != null
+        hasBackup = latest != null
+        renderConnection()
     }
 
     private fun unsupported() = Toast.makeText(this, R.string.settings_unsupported, Toast.LENGTH_LONG).show()
@@ -89,7 +107,7 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
         }
         binding.backUpNow.isEnabled = false
         s.backUpSettings { result ->
-            binding.backUpNow.isEnabled = true
+            renderConnection()
             Toast.makeText(this, result.fold({ getString(R.string.backup_done) }, { getString(R.string.backup_failed, it.message) }), Toast.LENGTH_LONG).show()
             showBackup()
         }
@@ -141,7 +159,7 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
 
     override fun onGroup(state: GroupState) = showCurrentName()
 
-    override fun onStatus(status: String) = Unit
+    override fun onStatus(status: String) = renderConnection()
 
     override fun onLog(line: String) = Unit
 }

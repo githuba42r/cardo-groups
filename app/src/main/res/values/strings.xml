@@ -25,6 +25,12 @@
     <string name="menu">Menu</string>
     <string name="menu_log">Bluetooth log</string>
     <string name="menu_about">About</string>
+    <string name="menu_update">Update available: v%1$s</string>
+    <string name="update_action">Update</string>
+    <string name="update_downloading">Downloading v%1$s…</string>
+    <string name="update_failed">Could not download the update</string>
+    <string name="update_allow">Allow Cardo Groups to install apps, then tap Update again</string>
+    <string name="notification_update">Update v%1$s available</string>
     <string name="about_title">About</string>
     <string name="about_version">Version</string>
     <string name="about_built">Built</string>
@@ -43,6 +49,7 @@
     <string name="headset_name_hint">Name, up to 15 characters</string>
     <string name="save">Save</string>
     <string name="name_saved">Headset renamed</string>
+    <string name="settings_needs_connection">Connect to the headset to rename it or use backup and restore.</string>
     <string name="name_needs_connection">Not connected. The headset must be connected to be renamed.</string>
     <string name="members_title">Group members (%1$d)</string>
     <string name="member_you">You</string>
@@ -56,6 +63,7 @@
     <string name="say_mic_on">Microphone on</string>
     <string name="say_group_muted">Group muted</string>
     <string name="say_group_on">Group on</string>
+    <string name="media_label">Media</string>
     <string name="alerts_label">Mute alerts</string>
     <string name="voice_prompts">Voice prompts when muting and unmuting</string>
     <string name="mute_chime">Beep every 30 seconds while muted</string>

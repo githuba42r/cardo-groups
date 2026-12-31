@@ -11,6 +11,9 @@ import java.util.UUID
 class RfcommTransport(
     private val onData: (ByteArray) -> Unit,
     private val onClosed: () -> Unit,
+    private val uuids: List<UUID> = CAIP_UUIDS,
+    /** Tried after the UUIDs fail, as Cardo Connect does for CAIP9 headsets (it dials this channel without SDP). */
+    private val fallbackChannel: Int? = null,
 ) : CardoTransport {
     private var socket: BluetoothSocket? = null
 
@@ -23,11 +26,19 @@ class RfcommTransport(
         close()
         // Never dial a fixed channel: on the PACKTALK Edge channel 12 is the hands-free profile, not CAIP.
         var failure: IOException? = null
-        val s = CAIP_UUIDS.firstNotNullOfOrNull { uuid ->
+        val s = uuids.firstNotNullOfOrNull { uuid ->
             try {
                 device.createInsecureRfcommSocketToServiceRecord(uuid).also { it.connect() }
             } catch (e: IOException) {
                 failure = e
+                null
+            }
+        } ?: fallbackChannel?.let { channel ->
+            try {
+                val create = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+                (create.invoke(device, channel) as BluetoothSocket).also { it.connect() }
+            } catch (e: Exception) {
+                failure = (e as? IOException) ?: IOException("RFCOMM channel $channel: ${e.message}")
                 null
             }
         } ?: throw (failure ?: IOException("No CAIP service"))
@@ -68,5 +79,9 @@ class RfcommTransport(
             UUID.fromString("CD007F80-8B0B-11E6-AE22-56B6B6499611"),
             UUID.fromString("CD007F83-8B0B-11E6-AE22-56B6B6499611"),
         )
+
+        /** The service UUID the stock app falls back to for CAIP9 headsets (PACKTALK BOLD and SLIM). */
+        val CAIP9_UUIDS: List<UUID> = listOf(UUID.fromString("CD007F85-8B0B-11E6-AE22-56B6B6499611"))
+        const val CAIP9_CHANNEL = 12
     }
 }

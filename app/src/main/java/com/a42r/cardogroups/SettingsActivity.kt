@@ -45,6 +45,17 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
         binding.back.setOnClickListener { finish() }
         binding.nameInput.setOnFocusChangeListener { _, focused -> if (focused) nameEdited = true }
         binding.saveName.setOnClickListener { saveName() }
+        binding.voicePrompts.isChecked = CardoDevices.voicePrompts(this)
+        binding.muteChime.isChecked = CardoDevices.muteChime(this)
+        binding.voicePrompts.setOnCheckedChangeListener { _, on -> CardoDevices.setVoicePrompts(this, on) }
+        binding.muteChime.setOnCheckedChangeListener { _, on ->
+            CardoDevices.setMuteChime(this, on)
+            service?.onAlertSettingsChanged()
+        }
+        binding.showMediaControls.isChecked = CardoDevices.showMediaControls(this)
+        binding.showMediaControls.setOnCheckedChangeListener { _, on -> CardoDevices.setShowMediaControls(this, on) }
+        binding.keepPhoneMedia.isChecked = CardoDevices.keepPhoneMedia(this)
+        binding.keepPhoneMedia.setOnCheckedChangeListener { _, on -> CardoDevices.setKeepPhoneMedia(this, on) }
         binding.backUpNow.setOnClickListener { backUp() }
         binding.restoreBackup.setOnClickListener { confirmRestore() }
         bindService(Intent(this, CardoService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
@@ -67,8 +78,11 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
         binding.restoreBackup.isEnabled = latest != null
     }
 
+    private fun unsupported() = Toast.makeText(this, R.string.settings_unsupported, Toast.LENGTH_LONG).show()
+
     private fun backUp() {
         val s = service ?: return
+        if (!s.supportsSettings) return unsupported()
         if (!s.isLinkConnected) {
             Toast.makeText(this, R.string.name_needs_connection, Toast.LENGTH_LONG).show()
             return
@@ -83,6 +97,7 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
 
     private fun confirmRestore() {
         val s = service ?: return
+        if (!s.supportsSettings) return unsupported()
         val backup = s.settingsBackups().firstOrNull() ?: return
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.backup_restore_title)
@@ -106,6 +121,7 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
 
     private fun saveName() {
         val s = service ?: return
+        if (!s.supportsSettings) return unsupported()
         val name = binding.nameInput.text?.toString()?.trim().orEmpty()
         if (name.isEmpty()) return
         if (!s.isLinkConnected) {

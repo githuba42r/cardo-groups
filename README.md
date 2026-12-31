@@ -13,6 +13,8 @@ Android 8.0 or newer).
 | Join group | Make this headset a member and join a nearby leader |
 | Switch group | List remembered groups and switch back to one (experimental, see Status) |
 
+Under the buttons, two wide buttons mute the microphone and mute the group (the icon crosses out while muted).
+
 While the headset is pairing, all four buttons are disabled and a modal says what is happening ("New group created,
 waiting for riders to join" or "Joining a group"). The modal has a Stop button that cancels pairing.
 
@@ -27,9 +29,14 @@ waiting for riders to join" or "Joining a group"). The modal has a Stop button t
   address and used in later groups.
 - **Groups.** Complete groups (group info and all members) are remembered. Tap the group heading to name or rename the
   current group. Switch group lists the remembered groups, and long-pressing one renames or forgets it.
+- **Mute alerts** (Settings). The app speaks "Microphone muted", "Group on" and so on when a mute changes, including when
+  you use the headset's own button. An optional beep every 30 seconds while muted (one beep for the microphone, two for
+  the group). They play on the phone, so you hear them in the headset only when it is the phone's audio device.
+- **Keep phone media** (Settings, Edge only, off by default). Watches what the headset is playing; if it goes to the radio
+  the app sends "radio off" and, if that does not work, the media/radio toggle, and says "Back to phone media".
 - **Notification.** Shown only while the headset is connected: the headset title, the connection mode, the group (its
   name, or "Group member of N") and the battery.
-- **Menu** (top left): Change headset, an Auto reconnect switch, Settings, How to use and the Bluetooth log.
+- **Menu** (top left): Change headset, an Auto reconnect switch, Settings, How to use and About (version, build date, author and links to GitHub and the releases page).
 - **Auto reconnect.** On by default. A foreground service passively watches for the headset's BLE advertisement (a
   hardware-filtered low-power scan) and connects only when it is seen, so there is no polling of connection attempts. It
   also starts after a reboot. Turning it off disconnects from the headset and stops scanning, so Cardo Connect can use
@@ -37,7 +44,7 @@ waiting for riders to join" or "Joining a group"). The modal has a Stop button t
 - **Settings.** Rename the headset (15 characters), and back up or restore its settings. A backup reads the headset's
   configuration blocks (user config, volumes, ASR threshold, accessories and equalizer profiles) into the app, up to five
   kept. Restore writes the newest backup back. Backups live in the app's data, so uninstalling the app deletes them.
-- **Bluetooth log.** Every packet sent and received, under the menu.
+- **Bluetooth log.** Every packet sent and received. The screen is still in the app but its menu entry is hidden for now; the same lines go to logcat under the tag `CardoGroups`.
 - If no headset is saved, the app shows a list of nearby and paired devices to choose from (Cardo devices first).
 
 ## How the app talks to the headset
@@ -57,11 +64,12 @@ The app picks the transport each time it connects:
 | Headset | Support |
 |---|---|
 | PACKTALK EDGE (CAIP64) | Tested: connect, groups, battery, rename, backup |
-| PACKTALK SLIM, PACKTALK BOLD | **Untested.** Probably not working: Cardo Connect handles these through its older protocol code, and this app only speaks the newer CAIP64 protocol the Edge uses. |
-| Older CAIP9 headsets (FREECOM, SPIRIT and similar) | Not supported |
+| PACKTALK SLIM, PACKTALK BOLD | **Implemented from the Cardo app's code, never run on a real headset.** They use the older CAIP9 protocol over classic RFCOMM (UUID `CD007F85`, then channel 12). Start, Join, Add riders, Stop, group state, member names, battery (coarse, no charging flag), model and group mute are written; remembered groups and Switch use the headset's group-write packets. Not available: renaming, settings backup and the microphone mute. The headset must be paired in Android Settings first, and it reconnects when its classic link comes up (no BLE presence scan). See [docs/cardo-caip9-findings.md](docs/cardo-caip9-findings.md). |
+| FREECOM, SPIRIT and other older headsets | Not supported |
 
-If you try a Slim or Bold, the Bluetooth log shows what the headset answers. Model names are recognised from the factory
-name, so the title may still say "PT Slim" or "PT Bold" even if control does not work.
+The app picks the protocol from the model, which it learns from the factory name ("PT BOLD", "PACKTALK SLIM"). A Slim or
+Bold that was renamed before this app first saw it is treated as an Edge and will not connect. If you try one, the
+logcat (tag `CardoGroups`) shows what it answers; please report what you see.
 
 ## Status
 
@@ -150,7 +158,7 @@ repository.
 - **Pairing declined:** tap any button to try again and accept the prompt.
 - **Audio jumps to the headset:** the headset is bonded in Android Settings. Forget it there and let the app re-pair it.
 - **Add riders greyed out:** this headset is not the group leader. Only the leader can add riders.
-- The Bluetooth log (menu, top left) shows every packet sent and received. The same lines go to logcat under the tag
+- logcat (tag `CardoGroups`) shows every packet sent and received. The same lines go to logcat under the tag
   `CardoGroups`.
 
 ## Disclaimer

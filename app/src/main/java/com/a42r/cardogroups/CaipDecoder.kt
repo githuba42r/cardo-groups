@@ -33,10 +33,12 @@ data class GroupState(
     val memberFrames: Map<Int, String> = emptyMap(),
     /** Total member count announced by the member list. */
     val memberTotal: Int? = null,
+    /** Identifies the group when there is no group-info frame to read it from (CAIP9). */
+    val groupKey: String? = null,
 ) {
     /** The group's call id (group-info bytes 1..4), which identifies the group. */
     val callId: String?
-        get() = groupInfoHex?.split(" ")?.drop(1)?.take(4)?.joinToString("")?.takeIf { it.length == 8 }
+        get() = groupKey ?: groupInfoHex?.split(" ")?.drop(1)?.take(4)?.joinToString("")?.takeIf { it.length == 8 }
 
     /** True once the whole group (info and every member) has been reported, so it can be remembered and replayed. */
     val isComplete: Boolean
@@ -71,6 +73,12 @@ data class GroupState(
 /** Battery service (0x51): bit 7 is charging, bits 0..6 the percentage. */
 data class Battery(val percent: Int, val charging: Boolean)
 
+/** What the headset is playing. [state]: 1 stand-by, 4 phone music, 5 radio. */
+data class MediaSource(val state: Int, val radioState: Int) {
+    /** Only the state byte tells: after "radio off" the radio nibble can linger while the state is already stand-by. */
+    val isRadio: Boolean get() = state == 5
+}
+
 /** One configuration block from an UpdateParam (0x40) frame when a single type was requested. */
 class ConfigRecord(val type: Int, val payload: ByteArray)
 
@@ -91,7 +99,7 @@ object CaipDecoder {
     /** Total frame length per opcode, as seen from the headset. Member lists are variable and handled separately. */
     private val FRAME_LENGTHS = mapOf(
         0x22 to 11, 0x51 to 2, 0x5F to 5, 0x63 to 2, 0x64 to 6, 0x65 to 5, 0x67 to 4, 0x68 to 2, 0x69 to 2,
-        0xC1 to 3, 0xD5 to 19, 0xD8 to 29, 0xD9 to 8, 0xDA to 4,
+        0x50 to 7, 0x54 to 2, 0xC1 to 3, 0xC4 to 2, 0xC5 to 2, 0xD4 to 5, 0xD5 to 19, 0xDB to 2, 0xD8 to 29, 0xD9 to 8, 0xDA to 4,
     )
 
     fun decodeAll(state: GroupState, bytes: ByteArray): GroupState =
@@ -191,6 +199,19 @@ object CaipDecoder {
             val length = minOf(it[1].toInt() and 0xFF, it.size - 2)
             String(it, 2, length, Charsets.UTF_8).filter { c -> !c.isISOControl() }.ifEmpty { null }
         }
+
+    /**
+     * The source the headset is playing, from the service-state report ([0x50][state][call][fm][station x2][group]):
+     * state 4 is phone music, 5 is the radio; the high nibble of byte 3 is the radio's own state (0 = idle).
+     */
+    fun mediaSource(bytes: ByteArray): MediaSource? =
+        split(bytes).lastOrNull { it.size >= 7 && (it[0].toInt() and 0xFF) == 0x50 }?.let {
+            MediaSource(state = it[1].toInt() and 0xFF, radioState = (it[3].toInt() and 0xF0) shr 4)
+        }
+
+    /** The headset's microphone state from a mic report ([0xC4][state]): true when muted. */
+    fun micMuted(bytes: ByteArray): Boolean? =
+        split(bytes).lastOrNull { it.size >= 2 && (it[0].toInt() and 0xFF) == 0xC4 }?.let { it[1].toInt() != 0 }
 
     /** Config records in [bytes]: [0x40][length][type][payload...], for replies to a single-type request. */
     fun configRecords(bytes: ByteArray): List<ConfigRecord> =

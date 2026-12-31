@@ -40,6 +40,42 @@ object CardoDevices {
     }
 
     private const val KEY_AUTO_RECONNECT = "auto_reconnect"
+    private const val KEY_MEDIA_CONTROLS = "media_controls"
+    private const val KEY_KEEP_PHONE_MEDIA = "keep_phone_media"
+    private const val KEY_VOICE_PROMPTS = "voice_prompts"
+    private const val KEY_MUTE_CHIME = "mute_chime"
+
+    /** Show previous / play-pause / next buttons on the main screen. Off by default. */
+    fun showMediaControls(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_MEDIA_CONTROLS, false)
+
+    fun setShowMediaControls(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_MEDIA_CONTROLS, enabled).apply()
+    }
+
+    /** Switch the headset back to phone media whenever it goes to the radio. Off by default. */
+    fun keepPhoneMedia(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_KEEP_PHONE_MEDIA, false)
+
+    fun setKeepPhoneMedia(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_KEEP_PHONE_MEDIA, enabled).apply()
+    }
+
+    /** Speak "Microphone muted" and similar when a mute changes. On by default. */
+    fun voicePrompts(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_VOICE_PROMPTS, true)
+
+    fun setVoicePrompts(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_VOICE_PROMPTS, enabled).apply()
+    }
+
+    /** Beep every so often while the microphone or the group is muted. Off by default. */
+    fun muteChime(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_MUTE_CHIME, false)
+
+    fun setMuteChime(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_MUTE_CHIME, enabled).apply()
+    }
 
     fun autoReconnect(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_AUTO_RECONNECT, true)

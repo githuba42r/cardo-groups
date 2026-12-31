@@ -4,6 +4,10 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.content.ActivityNotFoundException
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
+import android.view.KeyEvent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -70,10 +74,29 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             insets
         }
 
-        binding.startGroup.setOnClickListener { send(CaipPackets.startGroup, "Group started: ask riders to tap Join") }
-        binding.addRiders.setOnClickListener { send(CaipPackets.addRiders, "Adding riders: ask them to tap Join") }
-        binding.joinGroup.setOnClickListener { send(CaipPackets.joinGroup, "Joining: waiting for the group leader") }
+        binding.startGroup.setOnClickListener { command(GroupCommand.START, "Group started: ask riders to tap Join") }
+        binding.addRiders.setOnClickListener { command(GroupCommand.ADD_RIDERS, "Adding riders: ask them to tap Join") }
+        binding.joinGroup.setOnClickListener { command(GroupCommand.JOIN, "Joining: waiting for the group leader") }
         binding.switchGroup.setOnClickListener { showGroupPicker() }
+        binding.mediaPrevious.setOnClickListener { mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
+        binding.mediaPlayPause.setOnClickListener {
+            val playing = getSystemService(AudioManager::class.java).isMusicActive
+            mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            // Show the result at once; Android reports a stopped stream a moment late, so look again shortly.
+            showPlayback(!playing)
+            optimisticUntilMs = System.currentTimeMillis() + 3_000
+            renderPlaybackSoon()
+        }
+        binding.mediaPlayPause.setOnLongClickListener { openMediaApp(); true }
+        binding.mediaNext.setOnClickListener { mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) }
+        binding.micMute.setOnClickListener {
+            val s = service ?: return@setOnClickListener
+            s.setMicMuted(!s.micMuted) { renderMute() }
+        }
+        binding.groupMute.setOnClickListener {
+            val s = service ?: return@setOnClickListener
+            s.setGroupMuted(!s.groupMuted) { renderMute() }
+        }
         binding.menu.setOnClickListener { showMenu(it) }
 
         if (hasBluetoothPermission()) startAndBind() else permissionRequest.launch(requestedPermissions())
@@ -82,6 +105,15 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     override fun onResume() {
         super.onResume()
         refreshHeadsetName()
+        binding.mediaRow.visibility = if (CardoDevices.showMediaControls(this)) View.VISIBLE else View.GONE
+        renderPlayback()
+        getSystemService(AudioManager::class.java).registerAudioPlaybackCallback(playbackCallback, null)
+    }
+
+    override fun onPause() {
+        watchController(null)
+        getSystemService(AudioManager::class.java).unregisterAudioPlaybackCallback(playbackCallback)
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -96,6 +128,115 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     override fun onStatus(status: String) {
         statusText = status
         renderStatus()
+    }
+
+    private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
+            renderPlayback()
+            renderPlaybackSoon()
+        }
+    }
+
+    private val playbackRender = Runnable { renderPlayback() }
+
+    /** isMusicActive keeps reporting a stream as active for a short time after it stops, so re-read it a few times. */
+    private fun renderPlaybackSoon() {
+        binding.root.removeCallbacks(playbackRender)
+        for (delay in longArrayOf(400, 1200, 2500, 3200)) binding.root.postDelayed(playbackRender, delay)
+    }
+
+    /** The play/pause button shows what it will do: pause while music is playing, play otherwise. */
+    /** After the user presses play/pause the icon shows the expected result until Android's slow report catches up. */
+    private var optimisticUntilMs = 0L
+
+    private fun renderPlayback() {
+        if (System.currentTimeMillis() < optimisticUntilMs) return
+        val controller = ActiveMedia.current(this)
+        watchController(controller)
+        showPlayback(
+            if (controller?.playbackState != null) ActiveMedia.isPlaying(controller)
+            else getSystemService(AudioManager::class.java).isMusicActive,
+        )
+    }
+
+    private var watched: android.media.session.MediaController? = null
+    private val controllerCallback = object : android.media.session.MediaController.Callback() {
+        override fun onPlaybackStateChanged(state: android.media.session.PlaybackState?) {
+            optimisticUntilMs = 0
+            renderPlayback()
+        }
+    }
+
+    /** With Notification access, follow the playing app's own state; it is reported at once, unlike the audio stream. */
+    private fun watchController(controller: android.media.session.MediaController?) {
+        if (controller?.sessionToken == watched?.sessionToken) return
+        watched?.unregisterCallback(controllerCallback)
+        watched = controller
+        controller?.registerCallback(controllerCallback)
+    }
+
+    private fun showPlayback(playing: Boolean) {
+        binding.mediaPlayPause.setIconResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        binding.mediaPlayPause.contentDescription = getString(if (playing) R.string.media_pause else R.string.media_play)
+    }
+
+    /**
+     * Long press on play/pause: open the app that is playing. That needs Notification access (see [ActiveMedia]); without
+     * it, offer to grant it, or fall back to the phone's default music app.
+     */
+    private fun openMediaApp() {
+        if (!ActiveMedia.hasAccess(this)) {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(R.string.media_access_title)
+                .setMessage(R.string.media_access_message)
+                .setPositiveButton(R.string.media_access_allow) { _, _ ->
+                    startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }
+                .setNeutralButton(R.string.media_access_default) { _, _ -> openDefaultMusicApp() }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+            return
+        }
+        val controller = ActiveMedia.current(this)
+        // The app's launcher entry is the dependable way; its session activity is a PendingIntent that Android may
+        // refuse to start for us, silently.
+        val launch = controller?.let { packageManager.getLaunchIntentForPackage(it.packageName) }
+        val opened = launch != null && runCatching { startActivity(launch) }.isSuccess ||
+            controller?.sessionActivity?.let { runCatching { it.send() }.isSuccess } == true
+        if (!opened) openDefaultMusicApp()
+    }
+
+    private fun openDefaultMusicApp() {
+        val intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.no_media_app, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Sends a media key to whatever the phone is playing, as a headset button would. */
+    private fun mediaKey(code: Int) {
+        val audio = getSystemService(AudioManager::class.java)
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+    }
+
+    override fun onMute() = renderMute()
+
+    /** The mute buttons show what pressing them would do: a crossed icon while muted, plain while live. */
+    private fun renderMute() {
+        val s = service
+        val connected = s?.isLinkConnected == true
+        val micMuted = s?.micMuted == true
+        val groupMuted = s?.groupMuted == true
+        binding.micMute.isEnabled = connected && s?.supportsMicMute == true
+        binding.groupMute.isEnabled = connected
+        binding.micMute.setIconResource(if (micMuted) R.drawable.ic_mic_off else R.drawable.ic_mic)
+        binding.micMute.contentDescription = getString(if (micMuted) R.string.unmute_mic else R.string.mute_mic)
+        binding.groupMute.setIconResource(if (groupMuted) R.drawable.ic_volume_off else R.drawable.ic_volume_up)
+        binding.groupMute.contentDescription = getString(if (groupMuted) R.string.unmute_group else R.string.mute_group)
     }
 
     override fun onBattery(battery: Battery?) {
@@ -122,6 +263,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         binding.startGroup.isEnabled = idle
         binding.joinGroup.isEnabled = idle
         binding.switchGroup.isEnabled = idle && connected
+        renderMute()
         binding.addRiders.isEnabled = idle && connected && group.groupRole == GroupRole.MASTER
         renderPairing()
         renderMembers()
@@ -221,7 +363,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             .setTitle(if (leader) R.string.pairing_leader_title else R.string.pairing_member_title)
             .setMessage(message)
             .setCancelable(false)
-            .setNegativeButton(R.string.stop_pairing) { _, _ -> send(CaipPackets.cancelGrouping, "Stopped") }
+            .setNegativeButton(R.string.stop_pairing) { _, _ -> command(GroupCommand.CANCEL, "Stopped") }
             .create()
             .also { it.show() }
     }
@@ -265,7 +407,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         item(menu.menuChange) { showHeadsetChooser() }
         item(menu.menuSettings) { startActivity(Intent(this, SettingsActivity::class.java)) }
         item(menu.menuHelp) { showHelp() }
-        item(menu.menuLog) { startActivity(Intent(this, LogActivity::class.java)) }
+        item(menu.menuAbout) { startActivity(Intent(this, AboutActivity::class.java)) }
         popup.showAsDropDown(anchor)
     }
 
@@ -409,9 +551,9 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             .show()
     }
 
-    private fun send(packet: ByteArray, successStatus: String) {
+    private fun command(command: GroupCommand, successStatus: String) {
         val s = service ?: return
-        s.send(packet) { result ->
+        s.groupCommand(command) { result ->
             onStatus(result.fold({ successStatus }, { "Not connected" }))
         }
     }

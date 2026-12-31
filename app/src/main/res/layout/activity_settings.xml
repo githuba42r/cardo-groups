@@ -68,6 +68,39 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="32dp"
+        android:text="@string/alerts_label"
+        android:textAppearance="?attr/textAppearanceTitleMedium" />
+
+    <com.google.android.material.materialswitch.MaterialSwitch
+        android:id="@+id/voicePrompts"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/voice_prompts" />
+
+    <com.google.android.material.materialswitch.MaterialSwitch
+        android:id="@+id/muteChime"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/mute_chime" />
+
+    <com.google.android.material.materialswitch.MaterialSwitch
+        android:id="@+id/showMediaControls"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/show_media_controls" />
+
+    <com.google.android.material.materialswitch.MaterialSwitch
+        android:id="@+id/keepPhoneMedia"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/keep_phone_media" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="32dp"
         android:text="@string/backup_label"
         android:textAppearance="?attr/textAppearanceTitleMedium" />
 

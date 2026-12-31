@@ -44,6 +44,7 @@ class CardoService : Service() {
         fun onLog(line: String)
         fun onGroup(state: GroupState)
         fun onBattery(battery: Battery?) {}
+        fun onMute() {}
     }
 
     inner class LocalBinder : Binder() {
@@ -57,6 +58,10 @@ class CardoService : Service() {
     /** Opcodes the headset has acknowledged, in order; used while replaying a remembered group. */
     private val acks = LinkedBlockingQueue<Int>()
     private val batteryTracker = BatteryTracker()
+    private val alerts by lazy { MuteAlerts(this) }
+    /** Decoder state for PACKTALK BOLD and SLIM headsets (CAIP9). Unused for other models. */
+    private val caip9 = Caip9Session { target?.address }
+    private val pairingTimeout = Runnable { endPairingTimeout() }
     /** Configuration blocks the headset has reported, in order; used while backing up or restoring settings. */
     private val configReplies = LinkedBlockingQueue<ConfigRecord>()
     private lateinit var connection: CardoConnection
@@ -85,6 +90,12 @@ class CardoService : Service() {
 
     val model: String? get() = target?.let { CardoDevices.model(this, it.address) }
 
+    /** PACKTALK BOLD and SLIM use the older CAIP9 protocol over classic RFCOMM; this has not been tested on a real unit. */
+    val usesCaip9: Boolean get() = Caip9Models.usesCaip9(model)
+
+    /** Renaming the headset and settings backup are only implemented for CAIP64 headsets (the Edge). */
+    val supportsSettings: Boolean get() = !usesCaip9
+
     /** Remembers the model if [name] is a factory model name; a renamed headset keeps the model it was first seen with. */
     private fun learnModel(name: String?) {
         val address = target?.address ?: return
@@ -92,6 +103,66 @@ class CardoService : Service() {
     }
     @Volatile var battery: Battery? = null
         private set
+
+    /** Whether this headset's microphone is muted (reported by the headset) and the group is muted (tracked here). */
+    @Volatile var micMuted = false
+        private set
+    @Volatile var groupMuted = false
+        private set
+
+    /** The microphone mute has only been found for CAIP64 headsets. */
+    val supportsMicMute: Boolean get() = !usesCaip9
+
+    fun setMicMuted(muted: Boolean, onResult: (Result<Unit>) -> Unit) {
+        if (!supportsMicMute) return onResult(Result.failure(IOException("Not supported for this headset")))
+        send(CaipPackets.micMute(muted)) { result ->
+            // The headset echoes the new state, which onData records; assume it took effect meanwhile.
+            if (result.isSuccess) setMute(mic = muted)
+            onResult(result)
+        }
+    }
+
+    fun setGroupMuted(muted: Boolean, onResult: (Result<Unit>) -> Unit) {
+        // CAIP9 can only toggle, so send it only when the wanted state differs from the one we believe in.
+        if (usesCaip9 && muted == groupMuted) return onResult(Result.success(Unit))
+        send(if (usesCaip9) Caip9Packets.toggleGroupMute else CaipPackets.groupMute(muted)) { result ->
+            if (result.isSuccess) setMute(group = muted)
+            onResult(result)
+        }
+    }
+
+    private fun setMute(mic: Boolean = micMuted, group: Boolean = groupMuted, announce: Boolean = true) {
+        if (mic == micMuted && group == groupMuted) return
+        val micChanged = mic != micMuted
+        val groupChanged = group != groupMuted
+        micMuted = mic
+        groupMuted = group
+        if (announce) {
+            if (micChanged) alerts.speak(getString(if (mic) R.string.say_mic_muted else R.string.say_mic_on))
+            if (groupChanged) alerts.speak(getString(if (group) R.string.say_group_muted else R.string.say_group_on))
+        }
+        main.post {
+            updateChime()
+            listeners.forEach { it.onMute() }
+        }
+    }
+
+    /** Beeps every [CHIME_INTERVAL_MS] while something is muted and the setting is on. Main thread. */
+    private fun updateChime() {
+        main.removeCallbacks(chime)
+        if ((micMuted || groupMuted) && CardoDevices.muteChime(this)) main.postDelayed(chime, CHIME_INTERVAL_MS)
+    }
+
+    /** Called when the alert settings change. */
+    fun onAlertSettingsChanged() = main.post { updateChime() }
+
+    private val chime = object : Runnable {
+        override fun run() {
+            if (!micMuted && !groupMuted) return
+            alerts.beep(group = !micMuted && groupMuted)
+            main.postDelayed(this, CHIME_INTERVAL_MS)
+        }
+    }
     @Volatile var groupState = GroupState()
         private set
     private var retryDelayMs = RETRY_MIN_MS
@@ -127,6 +198,7 @@ class CardoService : Service() {
         connection = CardoConnection(
             ble = BleTransport(this, ::log, ::onData, ::onLinkClosed),
             classic = RfcommTransport(::onData, ::onLinkClosed),
+            classic9 = RfcommTransport(::onData, ::onLinkClosed, RfcommTransport.CAIP9_UUIDS, RfcommTransport.CAIP9_CHANNEL),
             onLog = ::log,
         )
         scanner = BlePresenceScanner(adapter, ::onHeadsetAdvertising, ::log)
@@ -152,6 +224,8 @@ class CardoService : Service() {
 
     override fun onDestroy() {
         scanner.stop()
+        main.removeCallbacks(chime)
+        alerts.shutdown()
         unregisterReceiver(bluetoothEvents)
         connection.close()
         worker.shutdownNow()
@@ -176,6 +250,47 @@ class CardoService : Service() {
         updateScan()
     }
 
+    private fun connectNow(device: BluetoothDevice) {
+        val caip9 = usesCaip9
+        connection.connect(device, classicLinkUp = !caip9 && isClassicLinkUp(device), caip9 = caip9)
+    }
+
+    /**
+     * Starts, joins, extends or cancels a group, in the protocol of the connected headset. [onResult] runs on the main
+     * thread. CAIP9 headsets never say when their pairing window opens or closes, so the pairing state is kept here:
+     * set when the command went out, and cleared by cancel, by the headset's reports, or after three minutes.
+     */
+    fun groupCommand(command: GroupCommand, onResult: (Result<Unit>) -> Unit) {
+        val packet = if (usesCaip9) Caip9Packets.forCommand(command) else when (command) {
+            GroupCommand.START -> CaipPackets.startGroup
+            GroupCommand.JOIN -> CaipPackets.joinGroup
+            GroupCommand.ADD_RIDERS -> CaipPackets.addRiders
+            GroupCommand.CANCEL -> CaipPackets.cancelGrouping
+        }
+        send(packet) { result ->
+            if (result.isSuccess && usesCaip9) {
+                setGroupState(caip9.onCommand(command, groupState))
+                main.removeCallbacks(pairingTimeout)
+                if (command != GroupCommand.CANCEL) main.postDelayed(pairingTimeout, PAIRING_TIMEOUT_MS)
+            }
+            onResult(result)
+        }
+    }
+
+    private fun endPairingTimeout() {
+        if (!caip9.isPairing) return
+        log("Pairing timed out")
+        send(Caip9Packets.cancelGrouping) {}
+        setGroupState(caip9.endPairing(groupState))
+    }
+
+    private fun setGroupState(next: GroupState) {
+        if (next == groupState) return
+        groupState = next
+        refreshNotification()
+        main.post { listeners.forEach { it.onGroup(next) } }
+    }
+
     /** Sends one packet, connecting first if the warm link was lost. [onResult] runs on the main thread. */
     fun send(packet: ByteArray, onResult: (Result<Unit>) -> Unit) {
         pairingBlocked = false
@@ -185,7 +300,7 @@ class CardoService : Service() {
                 if (device == null) throw IOException("No headset selected")
                 if (!connection.isConnected) {
                     setStatus("Connecting…")
-                    connection.connect(device, isClassicLinkUp(device))
+                    connectNow(device)
                     onConnected()
                 }
                 connection.send(packet)
@@ -207,8 +322,8 @@ class CardoService : Service() {
         worker.execute {
             val result = runCatching {
                 if (!connection.isConnected) throw IOException("Not connected")
-                sendAndAwaitAck(CaipPackets.fromHex(group.groupInfoHex), 0xD5)
-                group.memberFrames.forEach { sendAndAwaitAck(CaipPackets.fromHex(it), 0xD7) }
+                sendAndAwaitAck(CaipPackets.fromHex(group.groupInfoHex), if (usesCaip9) ACK_CAIP9 else 0xD5)
+                group.memberFrames.forEach { sendAndAwaitAck(CaipPackets.fromHex(it), if (usesCaip9) ACK_CAIP9 else 0xD7) }
                 log("Switched to group ${group.callId}")
             }
             result.exceptionOrNull()?.let { log("Switch failed: ${it.message}") }
@@ -230,6 +345,7 @@ class CardoService : Service() {
 
     /** Renames the headset itself. It answers with its new name, which [onData] adopts. [onResult] runs on the main thread. */
     fun renameHeadset(name: String, onResult: (Result<Unit>) -> Unit) {
+        if (!supportsSettings) return onResult(Result.failure(IOException("Not supported for this headset")))
         send(CaipPackets.setFriendlyName(name)) { result ->
             result.onSuccess { send(CaipPackets.getFriendlyName) {} }
             onResult(result)
@@ -343,7 +459,8 @@ class CardoService : Service() {
     /** Scan for the headset's advertisements only while we have a headset and no link. */
     private fun updateScan() {
         val device = target
-        if (device == null || !autoReconnect || connection.isConnected || !canScan()) {
+        // BOLD and SLIM headsets are not found by BLE advertisement; they reconnect when their classic link comes up.
+        if (device == null || !autoReconnect || connection.isConnected || !canScan() || usesCaip9) {
             scanner.stop()
         } else {
             scanner.start(device.address)
@@ -394,7 +511,7 @@ class CardoService : Service() {
         worker.execute {
             try {
                 setStatus("Connecting…")
-                connection.connect(device, isClassicLinkUp(device))
+                connectNow(device)
                 retryDelayMs = RETRY_MIN_MS
                 onConnected()
             } catch (e: PairingRequiredException) {
@@ -416,7 +533,7 @@ class CardoService : Service() {
      * attempt waits for the headset's advertisement. Timed retries are only the fallback when scanning is unavailable.
      */
     private fun scheduleRetry() {
-        if (!autoReconnect || canScan()) return
+        if (!autoReconnect || canScan() || usesCaip9) return
         val delay = retryDelayMs
         retryDelayMs = (retryDelayMs * 2).coerceAtMost(RETRY_MAX_MS)
         main.removeCallbacks(retryConnect)
@@ -427,6 +544,7 @@ class CardoService : Service() {
         resetGroup()
         setStatus("Connected (${connection.transportName})")
         updateScan()
+        if (usesCaip9) return
         runCatching { connection.send(CaipPackets.getFriendlyName) }
         // The model comes from the serial number. Writes are one at a time, so wait for the name request to finish.
         main.postDelayed({
@@ -440,6 +558,7 @@ class CardoService : Service() {
         // Empty parameter updates (40 00) carry nothing; ignore them so a burst cannot flood the log.
         if (bytes.size % 2 == 0 && bytes.indices.all { bytes[it].toInt() == if (it % 2 == 0) 0x40 else 0 }) return
         log("← ${CaipPackets.hex(bytes)}")
+        if (usesCaip9) return onDataCaip9(bytes)
         CaipDecoder.serialNumber(bytes)?.let { serial ->
             val address = target?.address
             val model = CardoModel.fromSerial(serial)
@@ -452,19 +571,120 @@ class CardoService : Service() {
         }
         CaipDecoder.acknowledgedOpcodes(bytes).forEach { acks.offer(it) }
         CaipDecoder.configRecords(bytes).forEach { configReplies.offer(it) }
-        CaipDecoder.battery(bytes)?.let { report -> batteryTracker.onReport(System.currentTimeMillis(), report) }?.let { reading ->
+        CaipDecoder.battery(bytes)?.let(::onBatteryReport)
+        CaipDecoder.micMuted(bytes)?.let { setMute(mic = it) }
+        CaipDecoder.mediaSource(bytes)?.let(::onMediaSource)
+        // The headset sends the next member-list sequence only after the previous one is acknowledged.
+        val sequences = CaipDecoder.memberListSequences(bytes)
+        if (sequences.isNotEmpty()) worker.execute {
+            sequences.forEach { runCatching { connection.send(CaipPackets.acknowledgeSequence(0xD7, it)) } }
+        }
+        applyGroupState(CaipDecoder.decodeAll(groupState, bytes))
+    }
+
+    /** What the headset is playing (Edge only). With "keep phone media" on, a switch to the radio is undone at once. */
+    @Volatile var mediaSource: MediaSource? = null
+        private set
+    private var revertAttempts = 0
+    @Volatile private var revertInFlight = false
+    /** The headset was playing phone music before it went to the radio, so music is resumed once it is back. */
+    private var resumeMusic = false
+    private var wasPlayingMusic = false
+    private var lastRevertMs = 0L
+
+    private fun onMediaSource(source: MediaSource) {
+        if (source != mediaSource) log("Source: ${if (source.isRadio) "radio" else if (source.state == 4) "phone media" else "idle"} (state ${source.state})")
+        mediaSource = source
+        main.post {
+            if (!source.isRadio) {
+                main.removeCallbacks(revertRunnable)
+                revertAttempts = 0
+                if (source.state == 4) wasPlayingMusic = true
+                if (resumeMusic && source.state == 1) {
+                    resumeMusic = false
+                    log("Back on phone media: resuming music")
+                    // The phone's own "play" key: it only plays, and does not depend on the headset passing it on.
+                    val audio = getSystemService(android.media.AudioManager::class.java)
+                    audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
+                    audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
+                }
+            } else if (CardoDevices.keepPhoneMedia(this)) {
+                // A radio that has been left alone for a while gets a fresh set of attempts.
+                if (System.currentTimeMillis() - lastRevertMs > REVERT_RESET_MS) revertAttempts = 0
+                scheduleRevert()
+            }
+        }
+    }
+
+    private val revertRunnable = Runnable { revertNow() }
+
+    /** Acts as soon as the gap since the last attempt allows, so a radio frame that arrives early is not forgotten. */
+    private fun scheduleRevert() {
+        main.removeCallbacks(revertRunnable)
+        val wait = (lastRevertMs + REVERT_GAP_MS - System.currentTimeMillis()).coerceAtLeast(0)
+        main.postDelayed(revertRunnable, wait)
+    }
+
+    /** Radio off twice, then the media/radio toggle once; each only while the headset still reports the radio. */
+    private fun revertNow() {
+        if (mediaSource?.isRadio != true || !connection.isConnected || !CardoDevices.keepPhoneMedia(this)) return
+        // The previous command may still be queued behind other writes (just after connecting); do not stack another.
+        if (revertInFlight) {
+            main.postDelayed(revertRunnable, REVERT_GAP_MS)
+            return
+        }
+        if (revertAttempts >= MAX_REVERTS) {
+            log("Still on the radio after $MAX_REVERTS attempts; giving up for now")
+            return
+        }
+        revertAttempts++
+        lastRevertMs = System.currentTimeMillis()
+        if (revertAttempts == 1) {
+            // Back on phone media means the music: press play whether or not it was seen playing before.
+            resumeMusic = true
+            wasPlayingMusic = false
+            alerts.speak(getString(R.string.say_back_to_phone))
+        }
+        val packet = if (revertAttempts < MAX_REVERTS) CaipPackets.radioOff else CaipPackets.mediaRadioToggle
+        log("Radio selected: switching back to phone media (attempt $revertAttempts of $MAX_REVERTS)")
+        revertInFlight = true
+        worker.execute {
+            runCatching { connection.send(packet) }.onFailure { log("Switch back failed: ${it.message}") }
+            revertInFlight = false
+        }
+        // Look again once the headset has had time to answer.
+        main.postDelayed(revertRunnable, REVERT_GAP_MS)
+    }
+
+    private fun onBatteryReport(report: Battery) {
+        batteryTracker.onReport(System.currentTimeMillis(), report)?.let { reading ->
             if (reading != battery) {
                 battery = reading
                 refreshNotification()
                 main.post { listeners.forEach { it.onBattery(reading) } }
             }
         }
-        // The headset sends the next member-list sequence only after the previous one is acknowledged.
-        val sequences = CaipDecoder.memberListSequences(bytes)
-        if (sequences.isNotEmpty()) worker.execute {
-            sequences.forEach { runCatching { connection.send(CaipPackets.acknowledgeSequence(0xD7, it)) } }
+    }
+
+    /** CAIP9 (PACKTALK BOLD and SLIM): decode into the same group state and battery the Edge produces. */
+    private fun onDataCaip9(bytes: ByteArray) {
+        val update = caip9.onBytes(bytes, groupState)
+        update.log.forEach(::log)
+        if (update.groupWriteAck) acks.offer(ACK_CAIP9)
+        update.battery?.let(::onBatteryReport)
+        val address = target?.address
+        val model = Caip9Models.fromHsType(update.hsType)
+        if (address != null && model != null && CardoDevices.model(this, address) != model) {
+            CardoDevices.saveModel(this, address, model)
+            log("Model: $model")
         }
-        val next = CaipDecoder.decodeAll(groupState, bytes)
+        if (update.requests.isNotEmpty()) worker.execute {
+            update.requests.forEach { runCatching { connection.send(it) } }
+        }
+        applyGroupState(update.state)
+    }
+
+    private fun applyGroupState(next: GroupState) {
         if (next != groupState) {
             val before = groupState
             // The member-info frame can still carry the factory name after a rename, which identifies the model.
@@ -519,6 +739,7 @@ class CardoService : Service() {
 
     /** Reads each configuration block from the headset and stores a copy on the phone. [onResult] runs on the main thread. */
     fun backUpSettings(onResult: (Result<SettingsBackup>) -> Unit) {
+        if (!supportsSettings) return onResult(Result.failure(IOException("Not supported for this headset")))
         worker.execute {
             val result = runCatching {
                 if (!connection.isConnected) throw IOException("Not connected")
@@ -540,6 +761,7 @@ class CardoService : Service() {
 
     /** Writes a backup's blocks back to the headset, one at a time, checking the headset reports each one afterwards. */
     fun restoreSettings(backup: SettingsBackup, onResult: (Result<Int>) -> Unit) {
+        if (!supportsSettings) return onResult(Result.failure(IOException("Not supported for this headset")))
         worker.execute {
             val result = runCatching {
                 if (!connection.isConnected) throw IOException("Not connected")
@@ -575,6 +797,13 @@ class CardoService : Service() {
     }
 
     private fun resetGroup() {
+        caip9.reset()
+        main.removeCallbacks(pairingTimeout)
+        setMute(mic = false, group = false, announce = false)
+        mediaSource = null
+        revertAttempts = 0
+        resumeMusic = false
+        wasPlayingMusic = false
         groupState = GroupState()
         refreshNotification()
         main.post { listeners.forEach { it.onGroup(GroupState()) } }
@@ -669,6 +898,13 @@ class CardoService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val MAX_LOG_LINES = 200
         private const val ACK_TIMEOUT_MS = 3_000L
+        private const val CHIME_INTERVAL_MS = 30_000L
+        private const val REVERT_GAP_MS = 2_500L
+        private const val REVERT_RESET_MS = 30_000L
+        private const val MAX_REVERTS = 3
+        /** Stands in for the opcode of a CAIP9 group-write acknowledgement in the [acks] queue. */
+        private const val ACK_CAIP9 = 0x1A5
+        private const val PAIRING_TIMEOUT_MS = 180_000L
         private const val CONFIG_TIMEOUT_MS = 2_000L
         private const val ADVERT_RETRY_GAP_MS = 5_000L
         private const val RETRY_MIN_MS = 3_000L

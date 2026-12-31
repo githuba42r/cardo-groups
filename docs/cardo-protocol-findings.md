@@ -59,7 +59,7 @@ Older CAIP9 headsets use opcode `0x20` with payload `00 D1 00` (start) / `00 D0 
 ## Inbound frames
 
 Frames are `[opcode][payload]` with **no length byte**, and several can arrive in one notification. The app splits them
-with a per-opcode length table (see `CaipDecoder.FRAME_LENGTHS`). Opcodes seen: 0x22 subscribe response, 0x51, 0x5F, 0x60
+with a per-opcode length table (see `CaipDecoder.FRAME_LENGTHS`). Opcodes seen: 0x22 subscribe response, 0x50 (source state: `[1]` 4 phone music / 5 radio, high nibble of `[3]` radio state; 7 bytes), 0x51, 0x5F (DMC/IC bridge), 0x60
 group header, 0x63 group event, 0x64, 0x65, 0x67, 0x68, 0x69, 0xC1, 0xD5 group info, 0xD7 member list, 0xD8 member
 info, 0xD9 remote member state, 0xDA.
 

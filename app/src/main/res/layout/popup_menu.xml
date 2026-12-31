@@ -43,7 +43,14 @@
         android:text="@string/menu_help" />
 
     <TextView
+        android:id="@+id/menuAbout"
+        style="@style/MenuRow"
+        android:text="@string/menu_about" />
+
+    <!-- The Bluetooth log is hidden for now; LogActivity is still in the app. -->
+    <TextView
         android:id="@+id/menuLog"
         style="@style/MenuRow"
-        android:text="@string/menu_log" />
+        android:text="@string/menu_log"
+        android:visibility="gone" />
 </LinearLayout>

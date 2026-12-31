@@ -19,6 +19,27 @@ object CaipPackets {
     private const val EVENT_GROUPING_CLOSE = 0x2103
     private const val EVENT_GROUPING_ADD_RIDERS = 0x2104
 
+    private const val OPCODE_MIC_STATE = 0xC4
+    private const val EVENT_DMC_TOGGLE_MUTE = 0x2201
+
+    /** Mutes or unmutes this headset's microphone ([OPCODE_MIC_STATE], 1 = mute). The headset echoes the new state. */
+    fun micMute(muted: Boolean) = byteArrayOf(OPCODE_MIC_STATE.toByte(), if (muted) 1 else 0)
+
+    /** Mutes or unmutes the group intercom (SetDMCMute: 1 = mute). The headset does not echo this one. */
+    fun groupMute(muted: Boolean) = control(EVENT_DMC_TOGGLE_MUTE, byteArrayOf(if (muted) 1 else 0))
+
+    private const val EVENT_FM_OFF = 0x2001
+    private const val EVENT_A2DP_FM_TOGGLE = 0x2370
+
+    /** Turns the radio off, which returns the headset to phone media. */
+    val radioOff = control(EVENT_FM_OFF)
+
+    /** Toggles between phone media and radio (what Cardo Connect's "fast switch from FM" sends). */
+    val mediaRadioToggle = control(EVENT_A2DP_FM_TOGGLE)
+
+    /** AVRCP play/pause toggle: starts the phone's music again after the headset left the radio. */
+    val playPause = control(0x4040)
+
     val startGroup = control(EVENT_GROUPING_START_MASTER)
     val joinGroup = control(EVENT_GROUPING_START_MEMBER)
     val addRiders = control(EVENT_GROUPING_ADD_RIDERS)

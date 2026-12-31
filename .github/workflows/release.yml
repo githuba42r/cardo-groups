@@ -159,7 +159,13 @@ jobs:
             echo
             echo "## Downloads"
             echo
-            echo "* App APK: \`cardo-groups-${VERSION}-release.apk\` (sideload; for a PACKTALK EDGE)"
+            echo "* App APK: \`cardo-groups-${VERSION}-release.apk\` (sideload, Android 8.0 or newer)"
+            echo
+            echo "## Supported headsets"
+            echo
+            echo "* **PACKTALK EDGE**: tested."
+            echo "* **PACKTALK BOLD and SLIM**: **untested**. Support is written from Cardo Connect's code and has never been run on a real headset."
+            echo "* Older headsets (FREECOM, SPIRIT and similar): not supported."
             echo
             echo "## Changes"
             echo

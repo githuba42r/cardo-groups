@@ -13,4 +13,5 @@
     <color name="text_secondary">#A0B0AE</color>
     <color name="outline_soft">#2A3A3C</color>
     <color name="error_red">#FF6B6B</color>
+    <color name="on_error_red">#3B0A0A</color>
 </resources>

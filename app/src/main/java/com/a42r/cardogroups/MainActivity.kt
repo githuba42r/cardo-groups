@@ -11,6 +11,7 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
@@ -24,13 +25,13 @@ import android.widget.PopupWindow
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import com.google.android.material.button.MaterialButton
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.a42r.cardogroups.databinding.ActivityMainBinding
-import com.a42r.cardogroups.databinding.ItemDialogRowBinding
 import com.a42r.cardogroups.databinding.PopupMenuBinding
 
 @SuppressLint("MissingPermission")
@@ -41,6 +42,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     private var statusText = ""
     private var group = GroupState()
     private var pairingDialog: CardoDialog? = null
+    private var membersDialog: CardoDialog? = null
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -96,6 +98,19 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         binding.status.setOnClickListener {
             if (service?.isLinkConnected == false) service?.connectOnDemand()
         }
+        // Press and hold the connection line (or the members icon) to name or rename the current group.
+        val renameGroup = View.OnLongClickListener {
+            val id = group.callId
+            if (id != null && service?.isLinkConnected == true) {
+                it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                askGroupName(id)
+                true
+            } else {
+                false
+            }
+        }
+        binding.status.setOnLongClickListener(renameGroup)
+        binding.membersButton.setOnLongClickListener(renameGroup)
         binding.micMute.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             val s = service ?: return@setOnClickListener
@@ -245,12 +260,29 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         binding.groupMute.isEnabled = connected
         binding.micMute.alpha = if (binding.micMute.isEnabled) 1f else 0.4f
         binding.groupMute.alpha = if (binding.groupMute.isEnabled) 1f else 0.4f
-        binding.micMuteIcon.setImageResource(if (micMuted) R.drawable.ic_mic_off else R.drawable.ic_mic)
-        binding.groupMuteIcon.setImageResource(if (groupMuted) R.drawable.ic_volume_off else R.drawable.ic_volume_up)
-        binding.micMuteSwitch.isChecked = micMuted
-        binding.groupMuteSwitch.isChecked = groupMuted
+        styleMute(binding.micMute, micMuted, R.drawable.ic_mic, R.drawable.ic_mic_off, R.string.mute_mic_label, R.string.mic_muted_label)
+        styleMute(binding.groupMute, groupMuted, R.drawable.ic_volume_up, R.drawable.ic_volume_off, R.string.mute_group_label, R.string.group_muted_label)
         binding.micMute.contentDescription = getString(if (micMuted) R.string.unmute_mic else R.string.mute_mic)
         binding.groupMute.contentDescription = getString(if (groupMuted) R.string.unmute_group else R.string.mute_group)
+    }
+
+    /** Muted shows as a solid red button with the muted icon; otherwise the normal card with a teal icon. */
+    private fun styleMute(button: MaterialButton, muted: Boolean, icon: Int, mutedIcon: Int, label: Int, mutedLabel: Int) {
+        button.setIconResource(if (muted) mutedIcon else icon)
+        button.setText(if (muted) mutedLabel else label)
+        if (muted) {
+            val red = ContextCompat.getColor(this, R.color.error_red)
+            val on = ContextCompat.getColor(this, R.color.on_error_red)
+            button.backgroundTintList = ColorStateList.valueOf(red)
+            button.strokeColor = ColorStateList.valueOf(red)
+            button.iconTint = ColorStateList.valueOf(on)
+            button.setTextColor(on)
+        } else {
+            button.backgroundTintList = ContextCompat.getColorStateList(this, R.color.card_bg)
+            button.strokeColor = ContextCompat.getColorStateList(this, R.color.outline_soft_state)
+            button.iconTint = ContextCompat.getColorStateList(this, R.color.icon_action)
+            button.setTextColor(ContextCompat.getColorStateList(this, R.color.text_action))
+        }
     }
 
     override fun onBattery(battery: Battery?) {
@@ -284,51 +316,55 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     }
 
     /** Lists the group's members under the buttons, with names where the headset has reported them. */
+    /** The icon next to the connection line, shown while the headset is in a group. Tap it for the member list. */
     private fun renderMembers() {
+        val roster = currentRoster()
+        val show = roster.rows.isNotEmpty() || roster.unreported > 0
+        binding.membersButton.visibility = if (show) View.VISIBLE else View.GONE
+        binding.membersButton.setOnClickListener { showMembers() }
+        // Keep an open member list in step with what the headset reports.
+        if (membersDialog != null) {
+            membersDialog?.dismiss()
+            membersDialog = null
+            if (show) showMembers()
+        }
+    }
+
+    private fun currentRoster(): Roster {
         val s = service
-        val roster = if (s != null && s.isLinkConnected) {
+        return if (s != null && s.isLinkConnected) {
             GroupRoster.build(group, s.target?.address, s.targetName, s::customMemberName, s::cachedMemberName)
         } else {
             Roster(emptyList(), 0)
         }
-        val show = roster.rows.isNotEmpty() || roster.unreported > 0
-        binding.membersTitle.visibility = if (show) View.VISIBLE else View.GONE
-        binding.membersScroll.visibility = if (show) View.VISIBLE else View.GONE
-        binding.members.removeAllViews()
-        if (!show) return
-        val count = group.groupSize ?: roster.rows.size
-        val groupName = group.callId?.let { s?.groupName(it) }
-        binding.membersTitle.text = if (groupName != null) "$groupName ($count)" else getString(R.string.members_title, count)
-        // Tap the heading to name or rename this group.
-        binding.membersTitle.setOnClickListener { group.callId?.let(::askGroupName) }
-        roster.rows.forEach { binding.members.addView(memberRow(it)) }
-        if (roster.unreported > 0) {
-            binding.members.addView(TextView(this).apply {
-                text = getString(R.string.members_unreported, roster.unreported)
-                setPadding(0, 12, 0, 12)
-            })
-        }
     }
 
-    private fun memberRow(row: RosterRow): View {
-        val tags = listOfNotNull(
-            getString(R.string.member_you).takeIf { row.isYou },
-            getString(R.string.member_leader).takeIf { row.isLeader },
-        )
-        val known = row.name != null
-        val title = (row.name ?: getString(R.string.member_unnamed)) + if (tags.isEmpty()) "" else "  ·  ${tags.joinToString(", ")}"
-        val item = ItemDialogRowBinding.inflate(layoutInflater, binding.members, false)
-        item.rowIcon.setImageResource(R.drawable.ic_add_riders)
-        item.rowTitle.text = title
-        // Unknown riders are greyed out; tap one to give them a name, which is kept against their address.
-        if (!known) item.root.alpha = 0.5f
-        if (row.isYou) {
-            item.root.isClickable = false
-            item.root.foreground = null
-        } else {
-            item.root.setOnClickListener { askMemberName(row) }
+    /** The riders in the group: the name the headset reported (or one you gave them), otherwise Unknown. */
+    private fun showMembers() {
+        val s = service ?: return
+        val roster = currentRoster()
+        val count = group.groupSize ?: roster.rows.size
+        val groupName = group.callId?.let { s.groupName(it) }
+        val rows = roster.rows.map { row ->
+            val tags = listOfNotNull(
+                getString(R.string.member_you).takeIf { row.isYou },
+                getString(R.string.member_leader).takeIf { row.isLeader },
+            )
+            DialogRow(
+                title = row.name ?: getString(R.string.member_unnamed),
+                subtitle = tags.joinToString(" · ").ifEmpty { null },
+                icon = R.drawable.ic_add_riders,
+                dim = row.name == null,
+                clickable = !row.isYou,
+            )
         }
-        return item.root
+        val dialog = CardoDialog(this)
+            .title(if (groupName != null) "$groupName ($count)" else getString(R.string.members_title, count))
+            .message(roster.unreported.takeIf { it > 0 }?.let { getString(R.string.members_unreported, it) })
+            .rows(rows, onClick = { askMemberName(roster.rows[it]) })
+        group.callId?.let { id -> dialog.neutral(getString(R.string.group_name_title)) { askGroupName(id) } }
+        membersDialog = dialog.positive(getString(R.string.members_close)) {}.show()
+        membersDialog?.onDismiss { membersDialog = null }
     }
 
     private fun askMemberName(row: RosterRow) {

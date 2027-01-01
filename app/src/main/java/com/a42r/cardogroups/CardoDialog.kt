@@ -25,6 +25,10 @@ data class DialogRow(
     val selected: Boolean = false,
     /** A photo shown instead of the icon circle, such as a headset. */
     @DrawableRes val image: Int? = null,
+    /** Greyed out, such as a rider whose name is not known. */
+    val dim: Boolean = false,
+    /** False for a row that only shows information. */
+    val clickable: Boolean = true,
 )
 
 /**
@@ -76,7 +80,8 @@ class CardoDialog(private val activity: Activity) {
             item.rowSubtitle.visibility = if (row.subtitle.isNullOrEmpty()) View.GONE else View.VISIBLE
             item.rowCheck.visibility = if (row.selected) View.VISIBLE else View.GONE
             item.root.isSelected = row.selected
-            if (onClick != null) {
+            if (row.dim) item.root.alpha = 0.5f
+            if (onClick != null && row.clickable) {
                 item.root.setOnClickListener { dismiss(); onClick(i) }
             } else {
                 item.root.isClickable = false
@@ -124,6 +129,9 @@ class CardoDialog(private val activity: Activity) {
         if (binding.pulseHost.visibility == View.VISIBLE) startPulse()
         if (binding.dialogInputLayout.visibility == View.VISIBLE) binding.dialogInput.requestFocus()
     }
+
+    /** Runs when the dialog goes away for any reason, including a tap outside it. */
+    fun onDismiss(action: () -> Unit) = apply { dialog?.setOnDismissListener { pulses.forEach { it.cancel() }; action() } }
 
     fun dismiss() {
         dialog?.dismiss()

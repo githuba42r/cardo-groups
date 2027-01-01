@@ -170,4 +170,8 @@
     <string name="theme_system_short">Auto</string>
     <string name="looking_for_headsets_title">Finding devices</string>
     <string name="looking_for_headsets_message">Looking for Cardo headsets and paired Bluetooth devices. This takes a few seconds.</string>
+    <string name="members_button">Group members</string>
+    <string name="members_close">Close</string>
+    <string name="mic_muted_label">Mic muted</string>
+    <string name="group_muted_label">Group muted</string>
 </resources>

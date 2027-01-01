@@ -208,6 +208,7 @@ class CardoService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = this
         adapter = getSystemService(BluetoothManager::class.java).adapter
         createChannel()
         main.post(updateCheck)
@@ -250,6 +251,7 @@ class CardoService : Service() {
     override fun onBind(intent: Intent?): IBinder = LocalBinder()
 
     override fun onDestroy() {
+        if (running === this) running = null
         scanner.stop()
         main.removeCallbacks(chime)
         main.removeCallbacks(updateCheck)
@@ -292,6 +294,13 @@ class CardoService : Service() {
     private var pendingGroupName: String? = null
     private var pendingGroupOldId: String? = null
 
+    /** When the last pairing window opened, for the countdown; the window closes by itself after [PAIRING_TIMEOUT_MS]. */
+    @Volatile var pairingStartedAtMs = 0L
+        private set
+
+    /** The name the group being formed will get: the suggested "Group N" until one is typed. */
+    val groupNameBeingFormed: String? get() = pendingGroupName
+
     /** Names the group that is being started or joined. Blank names are ignored. Takes effect at once if the group is known. */
     fun nameGroupBeingFormed(name: String) {
         val trimmed = name.trim()
@@ -314,9 +323,15 @@ class CardoService : Service() {
     }
 
     fun groupCommand(command: GroupCommand, onResult: (Result<Unit>) -> Unit) {
-        if (command == GroupCommand.CANCEL) pendingGroupName = null
+        if (command != GroupCommand.CANCEL) pairingStartedAtMs = System.currentTimeMillis()
+        if (command == GroupCommand.CANCEL) {
+            // Stopping as soon as everyone has joined can come before the headset reports the new group, so keep the
+            // typed name a little longer for it.
+            main.postDelayed({ pendingGroupName = null }, 15_000)
+        }
         if (command == GroupCommand.START || command == GroupCommand.JOIN) {
-            pendingGroupName = null
+            // A new group starts with the next unused "Group N"; typing a name in the dialog replaces it.
+            pendingGroupName = CardoDevices.nextGroupName(this)
             pendingGroupOldId = groupState.callId
         }
         val packet = if (usesCaip9) Caip9Packets.forCommand(command) else when (command) {
@@ -378,6 +393,27 @@ class CardoService : Service() {
     fun rememberedGroups(): List<RememberedGroup> = GroupStore.load(this)
 
     fun forgetGroup(callId: String) = GroupStore.forget(this, callId)
+
+    /**
+     * Deletes a group from the headset as well as from the app. The headset can only delete the group it is in, so a
+     * group it is not in is switched to first, and the headset goes back to the group it was in once the delete is done
+     * (unless that was the group deleted). The app forgets the group only once the headset has taken the delete.
+     */
+    fun deleteGroup(group: RememberedGroup, onResult: (Result<Unit>) -> Unit) {
+        val previousId = groupState.callId
+        fun sendDelete() {
+            send(if (usesCaip9) Caip9Packets.deleteGroup else CaipPackets.deleteGroup) { result ->
+                if (result.isSuccess) {
+                    log("Deleted group ${group.callId} from the headset")
+                    GroupStore.forget(this, group.callId)
+                }
+                val previous = previousId?.takeIf { it != group.callId }?.let { id -> rememberedGroups().firstOrNull { it.callId == id } }
+                if (result.isSuccess && previous != null) switchToGroup(previous, onResult) else onResult(result)
+            }
+        }
+        if (groupState.callId == group.callId) sendDelete()
+        else switchToGroup(group) { switched -> switched.fold({ sendDelete() }, { onResult(Result.failure(it)) }) }
+    }
 
     /**
      * Puts a remembered group back on the headset by replaying the frames it reported for it: the group info, then each
@@ -900,18 +936,25 @@ class CardoService : Service() {
     /**
      * Shows the notification only while the headset is connected: it is the foreground-service notification, so it is
      * removed (and the service drops to background) when the link is down. If Android refuses to promote the service
-     * again from the background, the service just keeps running without a notification.
+     * again from the background, the same notification is posted as an ordinary ongoing one.
      */
     private fun refreshNotification() {
         main.post {
+            val manager = getSystemService(NotificationManager::class.java)
             if (connection.isConnected) {
                 runCatching {
                     ServiceCompat.startForeground(
                         this, NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
                     )
-                }.onFailure { log("Notification not shown: ${it.message}") }
+                }.onFailure {
+                    // Android 12+ refuses to make a background service a foreground one again (for example when the headset
+                    // reconnects while the app is closed). Show the same notification as an ordinary ongoing one instead.
+                    log("Foreground promotion refused (${it.message}); posting a normal notification")
+                    runCatching { manager.notify(NOTIFICATION_ID, buildNotification()) }
+                }
             } else {
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                manager.cancel(NOTIFICATION_ID)
             }
         }
     }
@@ -1006,11 +1049,15 @@ class CardoService : Service() {
         private const val MAX_REVERTS = 3
         /** Stands in for the opcode of a CAIP9 group-write acknowledgement in the [acks] queue. */
         private const val ACK_CAIP9 = 0x1A5
-        private const val PAIRING_TIMEOUT_MS = 180_000L
+        const val PAIRING_TIMEOUT_MS = 180_000L
         private const val CONFIG_TIMEOUT_MS = 2_000L
         private const val ADVERT_RETRY_GAP_MS = 5_000L
         private const val RETRY_MIN_MS = 3_000L
         private const val RETRY_MAX_MS = 30_000L
+
+        /** The live service, or null when the system has stopped it. */
+        @Volatile var running: CardoService? = null
+            private set
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, CardoService::class.java))

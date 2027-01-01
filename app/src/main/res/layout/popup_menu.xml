@@ -15,6 +15,12 @@
         android:visibility="gone" />
 
     <TextView
+        android:id="@+id/menuLink"
+        style="@style/MenuRow"
+        android:text="@string/menu_link_headset"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/menuChange"
         style="@style/MenuRow"
         android:text="@string/menu_change" />

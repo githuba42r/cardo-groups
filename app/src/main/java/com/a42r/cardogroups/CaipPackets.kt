@@ -16,6 +16,7 @@ object CaipPackets {
 
     private const val EVENT_GROUPING_START_MEMBER = 0x2100
     private const val EVENT_GROUPING_START_MASTER = 0x2101
+    private const val EVENT_GROUPING_DELETE = 0x2102
     private const val EVENT_GROUPING_CLOSE = 0x2103
     private const val EVENT_GROUPING_ADD_RIDERS = 0x2104
 
@@ -44,6 +45,9 @@ object CaipPackets {
     val joinGroup = control(EVENT_GROUPING_START_MEMBER)
     val addRiders = control(EVENT_GROUPING_ADD_RIDERS)
     val cancelGrouping = control(EVENT_GROUPING_CLOSE)
+
+    /** Deletes the group the headset is in; there is no way to name a different one. */
+    val deleteGroup = control(EVENT_GROUPING_DELETE)
 
     /**
      * Subscribes to the headset's status services (SubscribeToServices): [opcode][agnostic bits 7,6,5,4,0 = 0xF1]

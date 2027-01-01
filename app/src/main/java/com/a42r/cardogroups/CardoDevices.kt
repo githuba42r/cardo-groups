@@ -42,6 +42,7 @@ object CardoDevices {
     private const val KEY_AUTO_RECONNECT = "auto_reconnect"
     private const val KEY_GROUP_DEFAULTED = "group_defaulted_"
     private const val KEY_GROUP_COUNTER = "group_counter"
+    private const val KEY_COMPANION_DECLINED = "companion_declined"
     private const val KEY_THEME = "theme_mode"
     private const val KEY_MEDIA_CONTROLS = "media_controls"
     private const val KEY_KEEP_PHONE_MEDIA = "keep_phone_media"
@@ -126,10 +127,40 @@ object CardoDevices {
     fun groupName(context: Context, callId: String): String? =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_GROUP_NAME + callId, null)
 
+    /** Names of the other stored groups, lower case. */
+    private fun otherGroupNames(context: Context, callId: String): Set<String> =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
+            .filter { it.key.startsWith(KEY_GROUP_NAME) && it.key != KEY_GROUP_NAME + callId }
+            .mapNotNull { (it.value as? String)?.lowercase() }
+            .toSet()
+
+    /** Saves a group's name. Names are unique: a name another group has gets " 2", " 3" and so on added. */
     fun saveGroupName(context: Context, callId: String, name: String) {
-        val edit = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-        if (name.isBlank()) edit.remove(KEY_GROUP_NAME + callId) else edit.putString(KEY_GROUP_NAME + callId, name.trim())
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val edit = prefs.edit()
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            edit.remove(KEY_GROUP_NAME + callId)
+        } else {
+            val taken = otherGroupNames(context, callId)
+            var unique = trimmed
+            var n = 2
+            while (unique.lowercase() in taken) unique = "$trimmed ${n++}"
+            edit.putString(KEY_GROUP_NAME + callId, unique)
+            // Keep "Group N" suggestions ahead of any number already used.
+            Regex("Group (\\d+)", RegexOption.IGNORE_CASE).matchEntire(unique)?.groupValues?.get(1)?.toIntOrNull()?.let {
+                if (it > prefs.getInt(KEY_GROUP_COUNTER, 0)) edit.putInt(KEY_GROUP_COUNTER, it)
+            }
+        }
         edit.apply()
+    }
+
+    /** The next unused "Group N" name, for a group that is being started or joined. */
+    fun nextGroupName(context: Context): String {
+        val taken = otherGroupNames(context, "")
+        var number = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_GROUP_COUNTER, 0) + 1
+        while ("group $number" in taken) number++
+        return "Group $number"
     }
 
     /**
@@ -139,8 +170,15 @@ object CardoDevices {
     fun defaultGroupName(context: Context, callId: String): String? {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString(KEY_GROUP_NAME + callId, null) != null || prefs.getBoolean(KEY_GROUP_DEFAULTED + callId, false)) return null
-        val number = prefs.getInt(KEY_GROUP_COUNTER, 0) + 1
-        prefs.edit().putInt(KEY_GROUP_COUNTER, number).putBoolean(KEY_GROUP_DEFAULTED + callId, true).apply()
-        return "Group $number"
+        prefs.edit().putBoolean(KEY_GROUP_DEFAULTED + callId, true).apply()
+        return nextGroupName(context)
+    }
+
+    /** True once the rider has said "not now" to linking the headset with Android, so the app does not keep asking. */
+    fun companionDeclined(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_COMPANION_DECLINED, false)
+
+    fun setCompanionDeclined(context: Context, declined: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_COMPANION_DECLINED, declined).apply()
     }
 }

@@ -154,4 +154,15 @@
     <string name="notification_mute_group">Mute group</string>
     <string name="notification_unmute_group">Unmute group</string>
     <string name="group_name_while_forming">You can name this group now, or later by pressing and holding the connection line.</string>
+    <string name="companion_title">Link your headset with Android</string>
+    <string name="companion_message">Android only lets this app show its notification and mute buttons when your headset reconnects if the headset is linked. Tap Link, then pick your headset in Android’s list. Your headset is disconnected from the app for a few seconds while Android looks for it.</string>
+    <string name="companion_link">Link</string>
+    <string name="companion_not_now">Not now</string>
+    <string name="companion_done">Headset linked</string>
+    <string name="companion_not_found">Android could not find the headset. Make sure it is switched on, then try again from the menu.</string>
+    <string name="menu_link_headset">Link headset with Android</string>
+    <string name="pairing_time_left">Remaining %1$d:%2$02d</string>
+    <string name="switch_delete">Delete group</string>
+    <string name="switch_delete_message">Delete this group from your headset and this list? If the headset is in another group it is switched to this one first, and then it is left without a group.</string>
+    <string name="switch_delete_offline">The headset is not connected, so it cannot be deleted from the headset. You can still remove it from this list.</string>
 </resources>

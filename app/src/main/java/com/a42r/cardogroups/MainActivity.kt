@@ -582,7 +582,16 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     /** The hamburger menu. A popup window rather than a PopupMenu, so Auto reconnect can be a switch. */
     private fun showMenu(anchor: View) {
         val menu = PopupMenuBinding.inflate(layoutInflater)
-        val popup = PopupWindow(menu.root, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true)
+        // In landscape the menu can be taller than the screen; cap its height so the ScrollView scrolls.
+        val metrics = resources.displayMetrics
+        menu.root.measure(
+            View.MeasureSpec.makeMeasureSpec(metrics.widthPixels, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST),
+        )
+        val maxHeight = (metrics.heightPixels * 0.9f).toInt()
+        val popupHeight = if (menu.root.measuredHeight > maxHeight) maxHeight
+            else ViewGroup.LayoutParams.WRAP_CONTENT
+        val popup = PopupWindow(menu.root, ViewGroup.LayoutParams.WRAP_CONTENT, popupHeight, true)
         popup.elevation = 16f
         menu.autoSwitch.isChecked = service?.autoReconnect ?: true
         menu.autoSwitch.setOnCheckedChangeListener { _, checked -> service?.setAutoReconnect(checked) }

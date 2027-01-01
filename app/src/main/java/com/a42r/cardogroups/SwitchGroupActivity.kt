@@ -125,11 +125,22 @@ class SwitchGroupActivity : AppCompatActivity() {
     }
 
     private fun confirmForget(group: RememberedGroup) {
+        val connected = service?.isLinkConnected == true
         CardoDialog(this)
-            .title(R.string.switch_forget)
-            .message(getString(R.string.switch_forget_message))
+            .title(R.string.switch_delete)
+            .message(getString(if (connected) R.string.switch_delete_message else R.string.switch_delete_offline))
             .negative(getString(R.string.cancel))
-            .positive(getString(R.string.switch_forget)) {
+            .apply {
+                if (connected) positive(getString(R.string.switch_delete)) {
+                    service?.deleteGroup(group) { result ->
+                        runOnUiThread {
+                            if (result.isFailure) Toast.makeText(this@SwitchGroupActivity, "Delete failed: ${result.exceptionOrNull()?.message}", Toast.LENGTH_SHORT).show()
+                            render()
+                        }
+                    }
+                }
+            }
+            .neutral(getString(R.string.switch_forget)) {
                 service?.forgetGroup(group.callId)
                 render()
             }

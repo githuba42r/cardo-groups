@@ -1,105 +1,117 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_popup"
-    android:minWidth="240dp"
-    android:orientation="vertical"
-    android:paddingTop="8dp"
-    android:paddingBottom="8dp">
-
-    <TextView
-        android:id="@+id/menuUpdate"
-        style="@style/MenuRow"
-        android:textStyle="bold"
-        android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/menuChange"
-        style="@style/MenuRow"
-        android:text="@string/menu_change" />
+    android:clipToOutline="true">
 
     <LinearLayout
-        android:id="@+id/menuAuto"
-        style="@style/MenuRow"
-        android:orientation="horizontal">
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minWidth="240dp"
+        android:orientation="vertical"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp">
 
         <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/menu_auto_reconnect"
-            android:textAppearance="?attr/textAppearanceBodyLarge" />
+            android:id="@+id/menuUpdate"
+            style="@style/MenuRow"
+            android:textStyle="bold"
+            android:visibility="gone" />
 
-        <com.google.android.material.materialswitch.MaterialSwitch
-            android:id="@+id/autoSwitch"
-            android:layout_width="wrap_content"
+        <TextView
+            android:id="@+id/menuLink"
+            style="@style/MenuRow"
+            android:text="@string/menu_link_headset"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/menuChange"
+            style="@style/MenuRow"
+            android:text="@string/menu_change" />
+
+        <LinearLayout
+            android:id="@+id/menuAuto"
+            style="@style/MenuRow"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/menu_auto_reconnect"
+                android:textAppearance="?attr/textAppearanceBodyLarge" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/autoSwitch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButtonToggleGroup
+            android:id="@+id/themeGroup"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="16dp" />
+            android:layout_marginStart="16dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginBottom="8dp"
+            app:checkedButton="@+id/themeSystem"
+            app:selectionRequired="true"
+            app:singleSelection="true"
+            xmlns:app="http://schemas.android.com/apk/res-auto">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/themeSystem"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="@string/theme_system_short" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/themeLight"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="@string/theme_light" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/themeDark"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="@string/theme_dark" />
+        </com.google.android.material.button.MaterialButtonToggleGroup>
+
+        <TextView
+            android:id="@+id/menuSettings"
+            style="@style/MenuRow"
+            android:text="@string/menu_settings" />
+
+        <TextView
+            android:id="@+id/menuHelp"
+            style="@style/MenuRow"
+            android:text="@string/menu_help" />
+
+        <TextView
+            android:id="@+id/menuGuide"
+            style="@style/MenuRow"
+            android:text="@string/menu_guide" />
+
+        <TextView
+            android:id="@+id/menuAbout"
+            style="@style/MenuRow"
+            android:text="@string/menu_about" />
+
+        <!-- The Bluetooth log is hidden for now; LogActivity is still in the app. -->
+        <TextView
+            android:id="@+id/menuLog"
+            style="@style/MenuRow"
+            android:text="@string/menu_log"
+            android:visibility="gone" />
     </LinearLayout>
-
-    <com.google.android.material.button.MaterialButtonToggleGroup
-        android:id="@+id/themeGroup"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginTop="8dp"
-        android:layout_marginEnd="16dp"
-        android:layout_marginBottom="8dp"
-        app:checkedButton="@+id/themeSystem"
-        app:selectionRequired="true"
-        app:singleSelection="true"
-        xmlns:app="http://schemas.android.com/apk/res-auto">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/themeSystem"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_weight="1"
-            android:text="@string/theme_system_short" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/themeLight"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_weight="1"
-            android:text="@string/theme_light" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/themeDark"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_weight="1"
-            android:text="@string/theme_dark" />
-    </com.google.android.material.button.MaterialButtonToggleGroup>
-
-    <TextView
-        android:id="@+id/menuSettings"
-        style="@style/MenuRow"
-        android:text="@string/menu_settings" />
-
-    <TextView
-        android:id="@+id/menuHelp"
-        style="@style/MenuRow"
-        android:text="@string/menu_help" />
-
-    <TextView
-        android:id="@+id/menuGuide"
-        style="@style/MenuRow"
-        android:text="@string/menu_guide" />
-
-    <TextView
-        android:id="@+id/menuAbout"
-        style="@style/MenuRow"
-        android:text="@string/menu_about" />
-
-    <!-- The Bluetooth log is hidden for now; LogActivity is still in the app. -->
-    <TextView
-        android:id="@+id/menuLog"
-        style="@style/MenuRow"
-        android:text="@string/menu_log"
-        android:visibility="gone" />
-</LinearLayout>
+</ScrollView>

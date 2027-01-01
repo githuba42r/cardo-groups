@@ -24,6 +24,7 @@ import android.view.ViewGroup
 import android.widget.PopupWindow
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import com.google.android.material.button.MaterialButton
 import androidx.appcompat.app.AlertDialog
@@ -55,6 +56,8 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             refreshHeadsetName()
             if (s.target == null && !chooserShown) showHeadsetChooser()
             consumeUpdateRequest()
+            CompanionLink.observe(this@MainActivity)
+            offerCompanionLink()
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -126,19 +129,86 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         if (hasBluetoothPermission()) startAndBind() else permissionRequest.launch(requestedPermissions())
     }
 
+    private val companionPicker =
+        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            if (result.resultCode == RESULT_OK) {
+                CompanionLink.observe(this)
+                Toast.makeText(this, R.string.companion_done, Toast.LENGTH_LONG).show()
+            }
+            companionAutoReconnect?.let { service?.setAutoReconnect(it) }
+            companionAutoReconnect = null
+        }
+    private var companionAutoReconnect: Boolean? = null
+
+    /**
+     * Once per install, and only when connected, explains why the headset should be linked with Android and opens
+     * Android's picker. Android shows the notification and mute buttons when the headset reconnects only if it is linked.
+     */
+    private fun offerCompanionLink() {
+        val s = service ?: return
+        if (!CompanionLink.supported(this) || CompanionLink.isLinked(this) || CardoDevices.companionDeclined(this)) return
+        if (s.target == null) return
+        CardoDialog(this)
+            .title(R.string.companion_title)
+            .message(getString(R.string.companion_message))
+            .negative(getString(R.string.companion_not_now)) { CardoDevices.setCompanionDeclined(this, true) }
+            .positive(getString(R.string.companion_link)) { startCompanionLink() }
+            .show()
+    }
+
+    /** The headset stops advertising while the app is connected to it, so release it for the few seconds Android scans. */
+    private fun startCompanionLink() {
+        val s = service ?: return
+        companionAutoReconnect = s.autoReconnect
+        s.setAutoReconnect(false)
+        CompanionLink.associate(
+            this,
+            onPick = { sender -> runOnUiThread { companionPicker.launch(IntentSenderRequest.Builder(sender).build()) } },
+            onFailure = {
+                runOnUiThread {
+                    Toast.makeText(this, R.string.companion_not_found, Toast.LENGTH_LONG).show()
+                    companionAutoReconnect?.let { service?.setAutoReconnect(it) }
+                    companionAutoReconnect = null
+                }
+            },
+        )
+    }
+
     override fun onResume() {
         super.onResume()
         refreshHeadsetName()
         renderStatus()
         binding.mediaRow.visibility = if (CardoDevices.showMediaControls(this)) View.VISIBLE else View.GONE
+        optimisticUntilMs = 0
         renderPlayback()
-        getSystemService(AudioManager::class.java).registerAudioPlaybackCallback(playbackCallback, null)
+        // The state may have changed while the screen was off, and Android reports it late: look again shortly.
+        renderPlaybackSoon()
     }
 
-    override fun onPause() {
-        watchController(null)
+    // Listen from start to stop rather than resume to pause, so a change while the screen is locking or dimming is seen.
+    override fun onStart() {
+        super.onStart()
+        getSystemService(AudioManager::class.java).registerAudioPlaybackCallback(playbackCallback, null)
+        if (ActiveMedia.hasAccess(this)) {
+            val manager = getSystemService(android.media.session.MediaSessionManager::class.java)
+            runCatching {
+                manager.addOnActiveSessionsChangedListener(sessionsListener, ComponentName(this, MediaListenerService::class.java))
+            }
+        }
+    }
+
+    override fun onStop() {
+        runCatching {
+            getSystemService(android.media.session.MediaSessionManager::class.java).removeOnActiveSessionsChangedListener(sessionsListener)
+        }
+        unwatchControllers()
         getSystemService(AudioManager::class.java).unregisterAudioPlaybackCallback(playbackCallback)
-        super.onPause()
+        super.onStop()
+    }
+
+    private val sessionsListener = android.media.session.MediaSessionManager.OnActiveSessionsChangedListener {
+        optimisticUntilMs = 0
+        renderPlayback()
     }
 
     override fun onDestroy() {
@@ -177,14 +247,14 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     private fun renderPlayback() {
         if (System.currentTimeMillis() < optimisticUntilMs) return
         val controller = ActiveMedia.current(this)
-        watchController(controller)
+        watchControllers()
         showPlayback(
             if (controller?.playbackState != null) ActiveMedia.isPlaying(controller)
             else getSystemService(AudioManager::class.java).isMusicActive,
         )
     }
 
-    private var watched: android.media.session.MediaController? = null
+    private val watched = mutableListOf<android.media.session.MediaController>()
     private val controllerCallback = object : android.media.session.MediaController.Callback() {
         override fun onPlaybackStateChanged(state: android.media.session.PlaybackState?) {
             optimisticUntilMs = 0
@@ -192,12 +262,17 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         }
     }
 
-    /** With Notification access, follow the playing app's own state; it is reported at once, unlike the audio stream. */
-    private fun watchController(controller: android.media.session.MediaController?) {
-        if (controller?.sessionToken == watched?.sessionToken) return
-        watched?.unregisterCallback(controllerCallback)
-        watched = controller
-        controller?.registerCallback(controllerCallback)
+    /** With Notification access, follow every media app's own state; it is reported at once, unlike the audio stream. */
+    private fun watchControllers() {
+        val all = ActiveMedia.sessions(this)
+        if (all.map { it.sessionToken } == watched.map { it.sessionToken }) return
+        unwatchControllers()
+        all.forEach { it.registerCallback(controllerCallback); watched += it }
+    }
+
+    private fun unwatchControllers() {
+        watched.forEach { it.unregisterCallback(controllerCallback) }
+        watched.clear()
     }
 
     private fun showPlayback(playing: Boolean) {
@@ -403,24 +478,43 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
                 else -> R.string.pairing_member_trying
             },
         )
+        pairingMessage = message
         val dialog = pairingDialog
         if (dialog != null) {
-            dialog.message(message)
+            dialog.message(withCountdown(message))
             return
         }
         binding.root.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         val formingId = group.callId
         pairingDialog = CardoDialog(this)
             .title(if (leader) R.string.pairing_leader_title else R.string.pairing_member_title)
-            .message(message)
+            .message(withCountdown(message))
             .centered()
             .pulse()
-            .input(getString(R.string.start_group_name_hint), formingId?.let { service?.groupName(it) }.orEmpty(), 30)
+            .input(getString(R.string.start_group_name_hint), service?.groupNameBeingFormed.orEmpty(), 30)
             .noAutoFocus()
             .onInput { service?.nameGroupBeingFormed(it) }
             .cancelable(false)
             .positive(getString(R.string.stop_pairing)) { command(GroupCommand.CANCEL, "Stopped") }
             .show()
+        binding.root.removeCallbacks(countdownTick)
+        binding.root.postDelayed(countdownTick, 1000)
+    }
+
+    private var pairingMessage = ""
+    private val countdownTick = object : Runnable {
+        override fun run() {
+            val dialog = pairingDialog ?: return
+            dialog.message(withCountdown(pairingMessage))
+            binding.root.postDelayed(this, 1000)
+        }
+    }
+
+    /** A rough "time left" under the message: the headset closes the pairing window by itself after about three minutes. */
+    private fun withCountdown(message: String): String {
+        val started = service?.pairingStartedAtMs?.takeIf { it > 0 } ?: return message
+        val left = ((started + CardoService.PAIRING_TIMEOUT_MS - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+        return message + "\n\n" + getString(R.string.pairing_time_left, left / 60, left % 60)
     }
 
     override fun onLog(line: String) = Unit
@@ -488,7 +582,16 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     /** The hamburger menu. A popup window rather than a PopupMenu, so Auto reconnect can be a switch. */
     private fun showMenu(anchor: View) {
         val menu = PopupMenuBinding.inflate(layoutInflater)
-        val popup = PopupWindow(menu.root, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true)
+        // In landscape the menu can be taller than the screen; cap its height so the ScrollView scrolls.
+        val metrics = resources.displayMetrics
+        menu.root.measure(
+            View.MeasureSpec.makeMeasureSpec(metrics.widthPixels, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST),
+        )
+        val maxHeight = (metrics.heightPixels * 0.9f).toInt()
+        val popupHeight = if (menu.root.measuredHeight > maxHeight) maxHeight
+            else ViewGroup.LayoutParams.WRAP_CONTENT
+        val popup = PopupWindow(menu.root, ViewGroup.LayoutParams.WRAP_CONTENT, popupHeight, true)
         popup.elevation = 16f
         menu.autoSwitch.isChecked = service?.autoReconnect ?: true
         menu.autoSwitch.setOnCheckedChangeListener { _, checked -> service?.setAutoReconnect(checked) }
@@ -496,6 +599,10 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         fun item(view: View, action: () -> Unit) = view.setOnClickListener {
             popup.dismiss()
             action()
+        }
+        if (CompanionLink.supported(this) && !CompanionLink.isLinked(this) && service?.target != null) {
+            menu.menuLink.visibility = View.VISIBLE
+            item(menu.menuLink) { startCompanionLink() }
         }
         item(menu.menuChange) { showHeadsetChooser() }
         item(menu.menuSettings) { startActivity(Intent(this, SettingsActivity::class.java)) }
@@ -631,7 +738,8 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     private fun command(command: GroupCommand, successStatus: String) {
         val s = service ?: return
         s.groupCommand(command) { result ->
-            onStatus(result.fold({ successStatus }, { "Not connected" }))
+            // The pairing dialog explains what is happening; the status line stays the connection line, with the group.
+            onStatus(result.fold({ s.status }, { "Not connected" }))
         }
     }
 

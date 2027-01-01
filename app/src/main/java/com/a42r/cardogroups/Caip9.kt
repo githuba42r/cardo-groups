@@ -38,6 +38,9 @@ object Caip9Packets {
     val joinGroup = command(0xD0)
     val cancelGrouping = command(0xD7)
 
+    /** Deletes the group the headset is in. */
+    val deleteGroup = command(0xD4)
+
     /** Toggles muting the group (a toggle, not a set: the app tracks the state itself). */
     val toggleGroupMute = command(0xF2)
 

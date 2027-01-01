@@ -162,6 +162,7 @@ class CardoService : Service() {
         main.post {
             updateChime()
             listeners.forEach { it.onMute() }
+            refreshNotification()
         }
     }
 
@@ -237,7 +238,14 @@ class CardoService : Service() {
         updateScan()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // The mute buttons on the notification.
+        when (intent?.action) {
+            ACTION_TOGGLE_MIC -> if (::connection.isInitialized && connection.isConnected) setMicMuted(!micMuted) { }
+            ACTION_TOGGLE_GROUP_MUTE -> if (::connection.isInitialized && connection.isConnected) setGroupMuted(!groupMuted) { }
+        }
+        return START_STICKY
+    }
 
     override fun onBind(intent: Intent?): IBinder = LocalBinder()
 
@@ -280,7 +288,37 @@ class CardoService : Service() {
      * thread. CAIP9 headsets never say when their pairing window opens or closes, so the pairing state is kept here:
      * set when the command went out, and cleared by cancel, by the headset's reports, or after three minutes.
      */
+    /** A name typed while the group is forming. It is applied once the headset reports the new group's id. */
+    private var pendingGroupName: String? = null
+    private var pendingGroupOldId: String? = null
+
+    /** Names the group that is being started or joined. Blank names are ignored. Takes effect at once if the group is known. */
+    fun nameGroupBeingFormed(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        pendingGroupName = trimmed
+        applyGroupNames(groupState)
+    }
+
+    /** Applies a typed name to a newly reported group, otherwise gives an unnamed group its default "Group N" name. */
+    private fun applyGroupNames(state: GroupState) {
+        val id = state.callId ?: return
+        val pending = pendingGroupName
+        if (pending != null && id != pendingGroupOldId) {
+            setGroupName(id, pending)
+            pendingGroupName = null
+            main.post { listeners.forEach { it.onGroup(state) } }
+        } else {
+            CardoDevices.defaultGroupName(this, id)?.let { setGroupName(id, it) }
+        }
+    }
+
     fun groupCommand(command: GroupCommand, onResult: (Result<Unit>) -> Unit) {
+        if (command == GroupCommand.CANCEL) pendingGroupName = null
+        if (command == GroupCommand.START || command == GroupCommand.JOIN) {
+            pendingGroupName = null
+            pendingGroupOldId = groupState.callId
+        }
         val packet = if (usesCaip9) Caip9Packets.forCommand(command) else when (command) {
             GroupCommand.START -> CaipPackets.startGroup
             GroupCommand.JOIN -> CaipPackets.joinGroup
@@ -719,6 +757,7 @@ class CardoService : Service() {
             val name = next.friendlyName
             if (name != null && name != before.friendlyName) adoptHeadsetName(name)
             groupState = next
+            applyGroupNames(next)
             if (next.isComplete && (!before.isComplete || next.groupInfoHex != before.groupInfoHex ||
                     next.memberFrames != before.memberFrames || next.names != before.names)) {
                 GroupStore.fromState(next)?.let {
@@ -889,16 +928,30 @@ class CardoService : Service() {
         }
     }
 
-    /** "Connected (RFCOMM) · Sunday ride · 100% · charging": the connection mode, the group and the battery. */
-    private fun notificationText(): String {
-        val linked = ::connection.isInitialized && connection.isConnected
-        val battery = battery
-        return listOfNotNull(
-            status,
-            groupLabel().takeIf { linked },
-            battery?.takeIf { linked }?.let { getString(if (it.charging) R.string.battery_charging else R.string.battery_level, it.percent) },
-        ).joinToString(" · ")
+    /** The group line of the notification: "Group: Sunday ride · leader", or "Not in a group". */
+    private fun notificationGroupLine(): String {
+        val state = groupState
+        val id = state.callId
+        val role = when (state.role) {
+            GroupRole.MASTER -> getString(R.string.role_leader).lowercase()
+            GroupRole.MEMBER -> getString(R.string.role_member).lowercase()
+            else -> null
+        }
+        if (role == null && id == null) return getString(R.string.role_none)
+        val name = id?.let { groupName(it) }
+        val size = state.groupSize?.takeIf { it > 1 }?.let { getString(R.string.notification_riders, it) }
+        return getString(R.string.notification_group, listOfNotNull(name, role, size).joinToString(" · "))
     }
+
+    private fun notificationBattery(): String? =
+        battery?.let { getString(if (it.charging) R.string.battery_charging else R.string.battery_level, it.percent) }
+
+    /** One line: the group and the battery. */
+    private fun notificationText(): String = listOfNotNull(notificationGroupLine(), notificationBattery()).joinToString(" · ")
+
+    /** The expanded notification: the group, then the connection mode and battery. */
+    private fun notificationDetail(): String =
+        notificationGroupLine() + "\n" + listOfNotNull(status, notificationBattery()).joinToString(" · ")
 
     private fun createChannel() {
         val channel = NotificationChannel(CHANNEL_ID, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW)
@@ -913,9 +966,20 @@ class CardoService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle(headsetTitle ?: getString(R.string.app_name))
             .setContentText(notificationText())
+            .setStyle(NotificationCompat.BigTextStyle().bigText(notificationDetail()))
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+        val mic = PendingIntent.getService(
+            this, 2, Intent(this, CardoService::class.java).setAction(ACTION_TOGGLE_MIC), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val groupMute = PendingIntent.getService(
+            this, 3, Intent(this, CardoService::class.java).setAction(ACTION_TOGGLE_GROUP_MUTE), PendingIntent.FLAG_IMMUTABLE,
+        )
+        if (supportsMicMute) {
+            builder.addAction(0, getString(if (micMuted) R.string.notification_unmute_mic else R.string.notification_mute_mic), mic)
+        }
+        builder.addAction(0, getString(if (groupMuted) R.string.notification_unmute_group else R.string.notification_mute_group), groupMute)
         update?.let {
             val install = PendingIntent.getActivity(
                 this, 1, Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_UPDATE, true),
@@ -931,6 +995,8 @@ class CardoService : Service() {
         private const val TAG = "CardoGroups"
         private const val CHANNEL_ID = "headset"
         private const val NOTIFICATION_ID = 1
+        private const val ACTION_TOGGLE_MIC = "com.a42r.cardogroups.TOGGLE_MIC"
+        private const val ACTION_TOGGLE_GROUP_MUTE = "com.a42r.cardogroups.TOGGLE_GROUP_MUTE"
         private const val MAX_LOG_LINES = 200
         private const val ACK_TIMEOUT_MS = 3_000L
         private const val CHIME_INTERVAL_MS = 30_000L

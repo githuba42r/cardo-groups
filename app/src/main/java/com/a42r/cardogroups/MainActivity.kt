@@ -409,11 +409,15 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             return
         }
         binding.root.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        val formingId = group.callId
         pairingDialog = CardoDialog(this)
             .title(if (leader) R.string.pairing_leader_title else R.string.pairing_member_title)
             .message(message)
             .centered()
             .pulse()
+            .input(getString(R.string.start_group_name_hint), formingId?.let { service?.groupName(it) }.orEmpty(), 30)
+            .noAutoFocus()
+            .onInput { service?.nameGroupBeingFormed(it) }
             .cancelable(false)
             .positive(getString(R.string.stop_pairing)) { command(GroupCommand.CANCEL, "Stopped") }
             .show()
@@ -513,10 +517,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             }
         }
         item(menu.menuGuide) {
-            startActivity(
-                Intent(this, QuickGuideActivity::class.java)
-                    .putExtra(QuickGuideActivity.EXTRA_MODEL, QuickGuideActivity.keyFor(service?.model)),
-            )
+            startActivity(Intent(this, QuickGuideActivity::class.java))
         }
         item(menu.menuAbout) { startActivity(Intent(this, AboutActivity::class.java)) }
         popup.showAsDropDown(anchor)

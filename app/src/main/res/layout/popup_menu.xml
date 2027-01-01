@@ -86,12 +86,10 @@
         style="@style/MenuRow"
         android:text="@string/menu_help" />
 
-    <!-- The device guide is hidden for now (its instructions need checking); QuickGuideActivity is still in the app. -->
     <TextView
         android:id="@+id/menuGuide"
         style="@style/MenuRow"
-        android:text="@string/menu_guide"
-        android:visibility="gone" />
+        android:text="@string/menu_guide" />
 
     <TextView
         android:id="@+id/menuAbout"

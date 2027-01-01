@@ -1,57 +1,49 @@
 package com.a42r.cardogroups
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.IBinder
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.a42r.cardogroups.databinding.ActivityQuickGuideBinding
 import com.a42r.cardogroups.databinding.ItemDialogRowBinding
+import com.a42r.cardogroups.databinding.ItemGuideActionBinding
 
-/** A short pocket guide for the headset's own buttons: pick Edge, Bold or Slim, then read the everyday actions. */
+/**
+ * The device guide. It opens on a choice of the three headsets (the one you are connected to is highlighted); each one
+ * has an index of sections, a list of topics for each section, then a page of steps with the unit's buttons marked on
+ * a picture.
+ */
 class QuickGuideActivity : AppCompatActivity() {
-    private data class Model(val key: String, @StringRes val name: Int, @StringRes val summary: Int, val actions: List<Pair<Int, Int>>)
-
-    private val models = listOf(
-        Model(
-            "edge", R.string.guide_edge, R.string.guide_edge_summary,
-            listOf(
-                R.string.guide_onoff to R.string.guide_edge_onoff,
-                R.string.guide_pairing to R.string.guide_edge_pairing,
-                R.string.guide_volume to R.string.guide_edge_volume,
-                R.string.guide_mute to R.string.guide_edge_mute,
-                R.string.guide_group to R.string.guide_edge_group,
-                R.string.guide_media to R.string.guide_edge_media,
-            ),
-        ),
-        Model(
-            "bold", R.string.guide_bold, R.string.guide_bold_summary,
-            listOf(
-                R.string.guide_onoff to R.string.guide_bold_onoff,
-                R.string.guide_volume to R.string.guide_bold_volume,
-                R.string.guide_buttons to R.string.guide_bold_buttons,
-                R.string.guide_group to R.string.guide_bold_group,
-                R.string.guide_mute to R.string.guide_bold_mute,
-            ),
-        ),
-        Model(
-            "slim", R.string.guide_slim, R.string.guide_slim_summary,
-            listOf(
-                R.string.guide_buttons to R.string.guide_slim_buttons,
-                R.string.guide_volume to R.string.guide_slim_volume,
-                R.string.guide_onoff to R.string.guide_slim_onoff,
-                R.string.guide_group to R.string.guide_slim_group,
-                R.string.guide_mute to R.string.guide_slim_mute,
-            ),
-        ),
-    )
-
     private lateinit var binding: ActivityQuickGuideBinding
-    private var open: Model? = null
+    private var device: GuideDevice? = null
+    private var section: GuideSection? = null
+    private var topic: GuideTopic? = null
+
+    /** The connected headset's guide device, shown highlighted on the chooser. */
+    private var connected: GuideDevice? = null
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            val s = (binder as CardoService.LocalBinder).service
+            connected = if (s.isLinkConnected) GuideDevices.forModel(s.model) else null
+            if (device == null) showDevices()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            connected = null
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,72 +58,127 @@ class QuickGuideActivity : AppCompatActivity() {
         binding.back.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (open != null) showPicker() else finish()
+                val d = device
+                when {
+                    topic != null && (section?.topics?.size ?: 0) > 1 -> showSection(section!!)
+                    topic != null || section != null -> showIndex(d!!)
+                    d != null -> showDevices()
+                    else -> finish()
+                }
             }
         })
-        val start = models.firstOrNull { it.key == intent.getStringExtra(EXTRA_MODEL) }
-        if (start != null) showModel(start) else showPicker()
+        showDevices()
+        bindService(Intent(this, CardoService::class.java), connection, Context.BIND_AUTO_CREATE)
     }
 
-    private fun showPicker() {
-        open = null
+    override fun onDestroy() {
+        unbindService(connection)
+        super.onDestroy()
+    }
+
+    private fun showDevices() {
+        device = null
+        section = null
+        topic = null
         binding.title.setText(R.string.guide_title)
-        binding.subtitle.setText(R.string.guide_pick)
+        binding.subtitle.setText(R.string.guide_devices_subtitle)
         binding.list.removeAllViews()
-        models.forEach { m ->
-            addRow(getString(m.name), getString(m.summary), R.drawable.ic_headset) { showModel(m) }
+        GuideDevices.all.forEach { d ->
+            val mine = d.key == connected?.key
+            val item = ItemDialogRowBinding.inflate(LayoutInflater.from(this), binding.list, false)
+            item.rowImage.setImageResource(d.layout.photo)
+            item.rowImage.visibility = View.VISIBLE
+            item.rowIcon.visibility = View.GONE
+            item.rowTitle.text = d.name
+            item.rowSubtitle.text = if (mine) getString(R.string.guide_your_headset) + " · " + d.summary else d.summary
+            item.rowSubtitle.visibility = View.VISIBLE
+            item.root.isSelected = mine
+            item.rowCheck.visibility = if (mine) View.VISIBLE else View.GONE
+            item.root.setOnClickListener { showIndex(d) }
+            binding.list.addView(item.root)
         }
-        addVoice()
+        scrollToTop()
     }
 
-    private fun showModel(model: Model) {
-        open = model
-        binding.title.setText(model.name)
-        binding.subtitle.setText(R.string.guide_actions)
+    private fun showIndex(d: GuideDevice) {
+        device = d
+        section = null
+        topic = null
+        binding.title.text = d.name
+        binding.subtitle.setText(R.string.guide_index_subtitle)
         binding.list.removeAllViews()
-        model.actions.forEach { (title, text) -> addRow(getString(title), getString(text), iconFor(title), null) }
-        addVoice()
+        if (d.sections.isEmpty()) {
+            addNote(getString(R.string.guide_not_written))
+        }
+        d.sections.forEach { s -> addRow(s.title, s.summary, s.icon) { showSection(s) } }
+        addNote(getString(R.string.guide_source_note))
+        scrollToTop()
     }
 
-    private fun addVoice() {
-        addRow(getString(R.string.guide_voice), getString(R.string.guide_voice_text), R.drawable.ic_mic, null)
+    private fun showSection(s: GuideSection) {
+        section = s
+        topic = null
+        if (s.topics.size == 1) return showTopic(s.topics.first())
+        binding.title.text = s.title
+        binding.subtitle.text = s.summary
+        binding.list.removeAllViews()
+        s.topics.forEach { t -> addRow(t.title, t.summary, s.icon) { showTopic(t) } }
+        scrollToTop()
     }
 
-    @DrawableRes
-    private fun iconFor(title: Int) = when (title) {
-        R.string.guide_mute -> R.drawable.ic_mic_off
-        R.string.guide_group -> R.drawable.ic_start_group
-        R.string.guide_media -> R.drawable.ic_play_pause
-        R.string.guide_volume -> R.drawable.ic_volume_up
-        else -> R.drawable.ic_headset
+    private fun showTopic(t: GuideTopic) {
+        topic = t
+        binding.title.text = t.title
+        binding.subtitle.text = t.summary
+        binding.list.removeAllViews()
+        t.actions.forEach { addAction(it) }
+        scrollToTop()
     }
 
-    private fun addRow(title: String, text: String, @DrawableRes icon: Int, onClick: (() -> Unit)?) {
+    private fun addRow(title: String, text: String, icon: Int, onClick: () -> Unit) {
         val item = ItemDialogRowBinding.inflate(LayoutInflater.from(this), binding.list, false)
         item.rowIcon.setImageResource(icon)
         item.rowTitle.text = title
         item.rowSubtitle.text = text
         item.rowSubtitle.visibility = View.VISIBLE
-        if (onClick != null) {
-            item.root.setOnClickListener { onClick() }
-        } else {
-            item.root.isClickable = false
-            item.root.isFocusable = false
-            item.root.foreground = null
+        item.root.setOnClickListener { onClick() }
+        binding.list.addView(item.root)
+    }
+
+    private fun addAction(action: GuideAction) {
+        val item = ItemGuideActionBinding.inflate(LayoutInflater.from(this), binding.list, false)
+        item.actionTitle.text = action.title
+        item.actionText.text = action.text
+        val layout = device?.layout
+        if (layout != null && (action.controls.isNotEmpty() || action.roll != null)) {
+            item.diagram.visibility = View.VISIBLE
+            item.diagram.show(action, layout)
+        }
+        action.led?.let { led ->
+            item.ledRow.visibility = View.VISIBLE
+            item.ledText.text = led.text
+            val dot = (14 * resources.displayMetrics.density).toInt()
+            led.colors.forEach { color ->
+                item.ledDots.addView(
+                    View(this).apply {
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+                        layoutParams = LinearLayout.LayoutParams(dot, dot).apply { marginEnd = dot / 3 }
+                    },
+                )
+            }
         }
         binding.list.addView(item.root)
     }
 
-    companion object {
-        const val EXTRA_MODEL = "model"
-
-        /** The guide key for a model name such as "PT Edge", or null if it is not one of the three. */
-        fun keyFor(model: String?): String? = when {
-            model == null -> null
-            model.contains("edge", ignoreCase = true) -> "edge"
-            model.contains("bold", ignoreCase = true) -> "bold"
-            model.contains("slim", ignoreCase = true) -> "slim"
-            else -> null
-        }
+    private fun addNote(text: String) {
+        binding.list.addView(
+            TextView(this).apply {
+                this.text = text
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+                setPadding(8, 16, 8, 16)
+            },
+        )
     }
+
+    private fun scrollToTop() = binding.scroll.scrollTo(0, 0)
 }

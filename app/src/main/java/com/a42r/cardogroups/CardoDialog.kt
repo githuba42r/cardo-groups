@@ -56,6 +56,20 @@ class CardoDialog(private val activity: Activity) {
         binding.dialogMessage.textAlignment = View.TEXT_ALIGNMENT_CENTER
     }
 
+    private var focusInput = true
+
+    /** Calls [onChange] with the text each time it changes. */
+    fun onInput(onChange: (String) -> Unit) = apply {
+        binding.dialogInput.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) = onChange(s?.toString().orEmpty())
+        })
+    }
+
+    /** Keeps the keyboard down until the user taps the field. */
+    fun noAutoFocus() = apply { focusInput = false }
+
     fun input(hint: String, text: String, maxLength: Int) = apply {
         binding.dialogInputLayout.visibility = View.VISIBLE
         binding.dialogInputLayout.hint = hint
@@ -121,13 +135,16 @@ class CardoDialog(private val activity: Activity) {
         built.window?.apply {
             setBackgroundDrawable(InsetDrawable(ColorDrawable(Color.TRANSPARENT), (16 * activity.resources.displayMetrics.density).toInt()))
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            setSoftInputMode(
+                (if (focusInput) WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE else WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN) or
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+            )
         }
         built.setOnDismissListener { pulses.forEach { it.cancel() } }
         dialog = built
         built.show()
         if (binding.pulseHost.visibility == View.VISIBLE) startPulse()
-        if (binding.dialogInputLayout.visibility == View.VISIBLE) binding.dialogInput.requestFocus()
+        if (focusInput && binding.dialogInputLayout.visibility == View.VISIBLE) binding.dialogInput.requestFocus()
     }
 
     /** Runs when the dialog goes away for any reason, including a tap outside it. */

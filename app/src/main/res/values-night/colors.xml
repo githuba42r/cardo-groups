@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark -->
+    <color name="bg_start">#0A0A0F</color>
+    <color name="bg_end">#0F4045</color>
+    <color name="surface_card">#12181A</color>
+    <color name="surface_card_high">#1A2426</color>
+    <color name="teal">#00C9A7</color>
+    <color name="on_teal">#00382E</color>
+    <color name="teal_container">#0F4A45</color>
+    <color name="on_teal_container">#BDF3E9</color>
+    <color name="text_primary">#E8F0EF</color>
+    <color name="text_secondary">#A0B0AE</color>
+    <color name="outline_soft">#2A3A3C</color>
+    <color name="error_red">#FF6B6B</color>
+</resources>

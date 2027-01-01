@@ -41,4 +41,12 @@ class CardoModelTest {
         val frame = byteArrayOf(0x43, 4, 'P'.code.toByte(), 'T'.code.toByte(), '1'.code.toByte(), '2'.code.toByte(), 1, 2, 3, 4, 5, 6)
         assertEquals("PT12", CaipDecoder.serialNumber(frame))
     }
+
+    @Test fun identifiesCardoDevicesForThePicker() {
+        assertEquals("PT Edge", CardoModel.identify("PT Edge", "PhilG", false)?.model)
+        assertEquals("PT Edge", CardoModel.identify(null, "PT EDGE", false)?.model)
+        assertEquals(null, CardoModel.identify(null, "PhilG", true)?.model)
+        assertEquals(true, CardoModel.identify(null, "PhilG", true) != null)
+        assertEquals(null, CardoModel.identify(null, "Galaxy Watch", false))
+    }
 }

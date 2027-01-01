@@ -117,10 +117,11 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
         val s = service ?: return
         if (!s.supportsSettings) return unsupported()
         val backup = s.settingsBackups().firstOrNull() ?: return
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(R.string.backup_restore_title)
-            .setMessage(R.string.backup_restore_message)
-            .setPositiveButton(R.string.backup_restore) { _, _ ->
+        CardoDialog(this)
+            .title(R.string.backup_restore_title)
+            .message(getString(R.string.backup_restore_message))
+            .negative(getString(R.string.cancel))
+            .positive(getString(R.string.backup_restore)) {
                 s.restoreSettings(backup) { result ->
                     Toast.makeText(
                         this,
@@ -129,7 +130,6 @@ class SettingsActivity : AppCompatActivity(), CardoService.Listener {
                     ).show()
                 }
             }
-            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 

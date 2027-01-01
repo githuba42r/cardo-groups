@@ -24,6 +24,7 @@
     </queries>
 
     <application
+        android:name=".CardoApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -49,6 +50,14 @@
 
         <activity
             android:name=".AboutActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".SwitchGroupActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".QuickGuideActivity"
             android:exported="false" />
 
         <service

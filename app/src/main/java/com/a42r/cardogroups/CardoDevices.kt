@@ -40,10 +40,19 @@ object CardoDevices {
     }
 
     private const val KEY_AUTO_RECONNECT = "auto_reconnect"
+    private const val KEY_THEME = "theme_mode"
     private const val KEY_MEDIA_CONTROLS = "media_controls"
     private const val KEY_KEEP_PHONE_MEDIA = "keep_phone_media"
     private const val KEY_VOICE_PROMPTS = "voice_prompts"
     private const val KEY_MUTE_CHIME = "mute_chime"
+
+    /** 0 follows the system, 1 light, 2 dark. */
+    fun themeMode(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_THEME, 0)
+
+    fun setThemeMode(context: Context, mode: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_THEME, mode).apply()
+    }
 
     /** Show previous / play-pause / next buttons on the main screen. Off by default. */
     fun showMediaControls(context: Context): Boolean =

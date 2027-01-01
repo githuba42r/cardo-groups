@@ -38,6 +38,44 @@
             android:layout_marginStart="16dp" />
     </LinearLayout>
 
+    <com.google.android.material.button.MaterialButtonToggleGroup
+        android:id="@+id/themeGroup"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="8dp"
+        app:checkedButton="@+id/themeSystem"
+        app:selectionRequired="true"
+        app:singleSelection="true"
+        xmlns:app="http://schemas.android.com/apk/res-auto">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/themeSystem"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:text="@string/theme_system_short" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/themeLight"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:text="@string/theme_light" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/themeDark"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:text="@string/theme_dark" />
+    </com.google.android.material.button.MaterialButtonToggleGroup>
+
     <TextView
         android:id="@+id/menuSettings"
         style="@style/MenuRow"
@@ -47,6 +85,13 @@
         android:id="@+id/menuHelp"
         style="@style/MenuRow"
         android:text="@string/menu_help" />
+
+    <!-- The device guide is hidden for now (its instructions need checking); QuickGuideActivity is still in the app. -->
+    <TextView
+        android:id="@+id/menuGuide"
+        style="@style/MenuRow"
+        android:text="@string/menu_guide"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/menuAbout"

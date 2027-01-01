@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothManager
 import android.content.ActivityNotFoundException
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.content.ComponentName
 import android.content.Context
@@ -29,6 +30,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.a42r.cardogroups.databinding.ActivityMainBinding
+import com.a42r.cardogroups.databinding.ItemDialogRowBinding
 import com.a42r.cardogroups.databinding.PopupMenuBinding
 
 @SuppressLint("MissingPermission")
@@ -38,7 +40,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     private var chooserShown = false
     private var statusText = ""
     private var group = GroupState()
-    private var pairingDialog: AlertDialog? = null
+    private var pairingDialog: CardoDialog? = null
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -95,10 +97,12 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             if (service?.isLinkConnected == false) service?.connectOnDemand()
         }
         binding.micMute.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             val s = service ?: return@setOnClickListener
             s.setMicMuted(!s.micMuted) { renderMute() }
         }
         binding.groupMute.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             val s = service ?: return@setOnClickListener
             s.setGroupMuted(!s.groupMuted) { renderMute() }
         }
@@ -110,6 +114,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
     override fun onResume() {
         super.onResume()
         refreshHeadsetName()
+        renderStatus()
         binding.mediaRow.visibility = if (CardoDevices.showMediaControls(this)) View.VISIBLE else View.GONE
         renderPlayback()
         getSystemService(AudioManager::class.java).registerAudioPlaybackCallback(playbackCallback, null)
@@ -191,14 +196,14 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
      */
     private fun openMediaApp() {
         if (!ActiveMedia.hasAccess(this)) {
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle(R.string.media_access_title)
-                .setMessage(R.string.media_access_message)
-                .setPositiveButton(R.string.media_access_allow) { _, _ ->
+            CardoDialog(this)
+                .title(R.string.media_access_title)
+                .message(getString(R.string.media_access_message))
+                .positive(getString(R.string.media_access_allow)) {
                     startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
-                .setNeutralButton(R.string.media_access_default) { _, _ -> openDefaultMusicApp() }
-                .setNegativeButton(R.string.cancel, null)
+                .neutral(getString(R.string.media_access_default)) { openDefaultMusicApp() }
+                .negative(getString(R.string.cancel))
                 .show()
             return
         }
@@ -238,9 +243,13 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         val groupMuted = s?.groupMuted == true
         binding.micMute.isEnabled = connected && s?.supportsMicMute == true
         binding.groupMute.isEnabled = connected
-        binding.micMute.setIconResource(if (micMuted) R.drawable.ic_mic_off else R.drawable.ic_mic)
+        binding.micMute.alpha = if (binding.micMute.isEnabled) 1f else 0.4f
+        binding.groupMute.alpha = if (binding.groupMute.isEnabled) 1f else 0.4f
+        binding.micMuteIcon.setImageResource(if (micMuted) R.drawable.ic_mic_off else R.drawable.ic_mic)
+        binding.groupMuteIcon.setImageResource(if (groupMuted) R.drawable.ic_volume_off else R.drawable.ic_volume_up)
+        binding.micMuteSwitch.isChecked = micMuted
+        binding.groupMuteSwitch.isChecked = groupMuted
         binding.micMute.contentDescription = getString(if (micMuted) R.string.unmute_mic else R.string.mute_mic)
-        binding.groupMute.setIconResource(if (groupMuted) R.drawable.ic_volume_off else R.drawable.ic_volume_up)
         binding.groupMute.contentDescription = getString(if (groupMuted) R.string.unmute_group else R.string.mute_group)
     }
 
@@ -267,7 +276,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         val idle = !group.isPairing
         binding.startGroup.isEnabled = idle && connected
         binding.joinGroup.isEnabled = idle && connected
-        binding.switchGroup.isEnabled = idle && connected
+        binding.switchGroup.isEnabled = idle && connected && service?.rememberedGroups()?.isNotEmpty() == true
         renderMute()
         binding.addRiders.isEnabled = idle && connected && group.groupRole == GroupRole.MASTER
         renderPairing()
@@ -308,33 +317,31 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         )
         val known = row.name != null
         val title = (row.name ?: getString(R.string.member_unnamed)) + if (tags.isEmpty()) "" else "  ·  ${tags.joinToString(", ")}"
-        return TextView(this).apply {
-            text = title
-            setPadding(0, 16, 0, 16)
-            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
-            // Unknown riders are greyed out; tap one to give them a name, which is kept against their address.
-            if (!known) alpha = 0.5f
-            if (!row.isYou) setOnClickListener { askMemberName(row) }
+        val item = ItemDialogRowBinding.inflate(layoutInflater, binding.members, false)
+        item.rowIcon.setImageResource(R.drawable.ic_add_riders)
+        item.rowTitle.text = title
+        // Unknown riders are greyed out; tap one to give them a name, which is kept against their address.
+        if (!known) item.root.alpha = 0.5f
+        if (row.isYou) {
+            item.root.isClickable = false
+            item.root.foreground = null
+        } else {
+            item.root.setOnClickListener { askMemberName(row) }
         }
+        return item.root
     }
 
     private fun askMemberName(row: RosterRow) {
         val s = service ?: return
-        val input = android.widget.EditText(this).apply {
-            setText(row.name.orEmpty())
-            setSelection(text.length)
-            hint = getString(R.string.member_name_hint)
-            filters = arrayOf(android.text.InputFilter.LengthFilter(30))
-            setSingleLine()
-        }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.member_name_title)
-            .setView(input, 48, 16, 48, 0)
-            .setPositiveButton(R.string.save) { _, _ ->
-                s.setCustomMemberName(row.address, input.text.toString())
+        lateinit var dialog: CardoDialog
+        dialog = CardoDialog(this)
+            .title(R.string.member_name_title)
+            .input(getString(R.string.member_name_hint), row.name.orEmpty(), 30)
+            .negative(getString(R.string.cancel))
+            .positive(getString(R.string.save)) {
+                s.setCustomMemberName(row.address, dialog.inputText)
                 renderMembers()
             }
-            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -344,6 +351,7 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             pairingDialog?.let {
                 it.dismiss()
                 pairingDialog = null
+                binding.root.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                 Toast.makeText(this, R.string.pairing_finished, Toast.LENGTH_SHORT).show()
             }
             return
@@ -361,16 +369,18 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
         )
         val dialog = pairingDialog
         if (dialog != null) {
-            dialog.setMessage(message)
+            dialog.message(message)
             return
         }
-        pairingDialog = AlertDialog.Builder(this)
-            .setTitle(if (leader) R.string.pairing_leader_title else R.string.pairing_member_title)
-            .setMessage(message)
-            .setCancelable(false)
-            .setNegativeButton(R.string.stop_pairing) { _, _ -> command(GroupCommand.CANCEL, "Stopped") }
-            .create()
-            .also { it.show() }
+        binding.root.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        pairingDialog = CardoDialog(this)
+            .title(if (leader) R.string.pairing_leader_title else R.string.pairing_member_title)
+            .message(message)
+            .centered()
+            .pulse()
+            .cancelable(false)
+            .positive(getString(R.string.stop_pairing)) { command(GroupCommand.CANCEL, "Stopped") }
+            .show()
     }
 
     override fun onLog(line: String) = Unit
@@ -403,9 +413,11 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             Toast.makeText(this, R.string.update_allow, Toast.LENGTH_LONG).show()
             return
         }
-        val dialog = AlertDialog.Builder(this)
-            .setMessage(getString(R.string.update_downloading, info.version))
-            .setCancelable(false)
+        val dialog = CardoDialog(this)
+            .title(getString(R.string.update_downloading, info.version))
+            .centered()
+            .pulse()
+            .cancelable(false)
             .show()
         Thread {
             val file = runCatching { Updates.download(applicationContext, info) }.getOrNull()
@@ -453,100 +465,63 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             menu.menuUpdate.visibility = View.VISIBLE
             item(menu.menuUpdate) { startUpdate(u) }
         }
+        val modeButtons = listOf(menu.themeSystem, menu.themeLight, menu.themeDark)
+        menu.themeGroup.check(modeButtons[CardoDevices.themeMode(this)].id)
+        menu.themeGroup.addOnButtonCheckedListener { _, id, checked ->
+            if (!checked) return@addOnButtonCheckedListener
+            val mode = modeButtons.indexOfFirst { it.id == id }
+            if (mode != CardoDevices.themeMode(this)) {
+                CardoDevices.setThemeMode(this, mode)
+                popup.dismiss()
+                CardoApp.applyTheme(mode)
+            }
+        }
+        item(menu.menuGuide) {
+            startActivity(
+                Intent(this, QuickGuideActivity::class.java)
+                    .putExtra(QuickGuideActivity.EXTRA_MODEL, QuickGuideActivity.keyFor(service?.model)),
+            )
+        }
         item(menu.menuAbout) { startActivity(Intent(this, AboutActivity::class.java)) }
         popup.showAsDropDown(anchor)
     }
 
-    /** Lists the groups this headset has been in. Tap one to switch to it; press and hold to forget it. */
+    /** The groups this headset has been in, on their own screen. */
     private fun showGroupPicker() {
-        val s = service ?: return
-        val groups = s.rememberedGroups()
-        if (groups.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.switch_title)
-                .setMessage(R.string.switch_none)
-                .setPositiveButton(android.R.string.ok, null)
-                .show()
-            return
-        }
-        val labels = groups.map { g ->
-            val leader = s.customMemberName(g.creatorAddress) ?: g.names[g.creatorAddress] ?: s.cachedMemberName(g.creatorAddress)
-                ?: getString(R.string.member_unnamed).lowercase()
-            val seen = android.text.format.DateUtils.getRelativeTimeSpanString(g.lastSeenMs)
-            val current = if (g.callId == group.callId) " · ${getString(R.string.switch_current)}" else ""
-            val label = getString(R.string.group_label, g.size, leader)
-            val name = s.groupName(g.callId)
-            if (name != null) "$name\n$label · $seen$current" else "$label\n$seen$current"
-        }
-        lateinit var dialog: AlertDialog
-        dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.switch_title)
-            .setItems(labels.toTypedArray()) { _, which ->
-                if (groups[which].callId != group.callId) confirmSwitch(groups[which])
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .create()
-        dialog.show()
-        dialog.listView.setOnItemLongClickListener { _, _, which, _ ->
-            dialog.dismiss()
-            val picked = groups[which]
-            AlertDialog.Builder(this)
-                .setItems(arrayOf(getString(R.string.group_rename), getString(R.string.switch_forget))) { _, action ->
-                    if (action == 0) askGroupName(picked.callId) else confirmForget(picked)
-                }
-                .show()
-            true
-        }
-    }
-
-    private fun confirmForget(group: RememberedGroup) {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.switch_forget)
-            .setMessage(R.string.switch_forget_message)
-            .setPositiveButton(R.string.switch_forget) { _, _ -> service?.forgetGroup(group.callId) }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
+        startActivity(Intent(this, SwitchGroupActivity::class.java))
     }
 
     /** Names a group. The name is kept on the phone against the group's id; blank removes it. */
     private fun askGroupName(callId: String) {
         val s = service ?: return
-        val input = android.widget.EditText(this).apply {
-            setText(s.groupName(callId).orEmpty())
-            setSelection(text.length)
-            hint = getString(R.string.group_name_hint)
-            filters = arrayOf(android.text.InputFilter.LengthFilter(30))
-            setSingleLine()
-        }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.group_name_title)
-            .setView(input, 48, 16, 48, 0)
-            .setPositiveButton(R.string.save) { _, _ ->
-                s.setGroupName(callId, input.text.toString())
+        lateinit var dialog: CardoDialog
+        dialog = CardoDialog(this)
+            .title(R.string.group_name_title)
+            .input(getString(R.string.group_name_hint), s.groupName(callId).orEmpty(), 30)
+            .negative(getString(R.string.cancel))
+            .positive(getString(R.string.save)) {
+                s.setGroupName(callId, dialog.inputText)
                 renderStatus()
             }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
-    }
-
-    private fun confirmSwitch(target: RememberedGroup) {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.switch_confirm_title)
-            .setMessage(R.string.switch_confirm_message)
-            .setPositiveButton(R.string.switch_action) { _, _ ->
-                service?.switchToGroup(target) { result ->
-                    onStatus(result.fold({ getString(R.string.switched) }, { "Switch failed: ${it.message}" }))
-                }
-            }
-            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
     private fun showHelp() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.help_title)
-            .setMessage(getText(R.string.help_text))
-            .setPositiveButton(android.R.string.ok, null)
+        CardoDialog(this)
+            .title(R.string.help_title)
+            .rows(
+                listOf(
+                    DialogRow(getString(R.string.card_start), getString(R.string.help_start), R.drawable.ic_start_group),
+                    DialogRow(getString(R.string.card_add), getString(R.string.help_add), R.drawable.ic_add_riders),
+                    DialogRow(getString(R.string.card_join), getString(R.string.help_join), R.drawable.ic_join_group),
+                    DialogRow(getString(R.string.card_switch), getString(R.string.help_switch), R.drawable.ic_switch_group),
+                    DialogRow(getString(R.string.mute_mic_label), getString(R.string.help_mute_mic), R.drawable.ic_mic_off),
+                    DialogRow(getString(R.string.mute_group_label), getString(R.string.help_mute_group), R.drawable.ic_volume_off),
+                    DialogRow(getString(R.string.help_members_title), getString(R.string.help_members), R.drawable.ic_add_riders),
+                    DialogRow(getString(R.string.menu_title_help), getString(R.string.help_menu), R.drawable.ic_menu),
+                ),
+            )
+            .positive(getString(android.R.string.ok)) {}
             .show()
     }
 
@@ -566,8 +541,19 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             return
         }
         onStatus(getString(R.string.looking_for_headsets))
+        var cancelled = false
+        val searching = CardoDialog(this)
+            .title(R.string.looking_for_headsets_title)
+            .message(getString(R.string.looking_for_headsets_message))
+            .centered()
+            .pulse()
+            .cancelable(false)
+            .negative(getString(R.string.cancel)) { cancelled = true }
+            .show()
         CardoDiscovery(adapter).scan(DISCOVERY_MS) { found ->
             renderStatus()
+            if (cancelled || isDestroyed) return@scan
+            searching.dismiss()
             presentChooser(found, adapter.bondedDevices.orEmpty())
         }
     }
@@ -582,18 +568,26 @@ class MainActivity : AppCompatActivity(), CardoService.Listener {
             onStatus(getString(R.string.no_headsets))
             return
         }
-        val labels = choices.map { c ->
-            val base = c.name?.takeIf { it.isNotEmpty() } ?: c.device.address
-            val tags = listOfNotNull("Cardo".takeIf { CardoDevices.isCardoAddress(c.device.address) }, "not paired".takeIf { !c.paired })
-            if (tags.isEmpty()) base else "$base  (${tags.joinToString(", ")})"
+        val current = service?.target?.address
+        val rows = choices.map { c ->
+            val address = c.device.address
+            val cardo = CardoModel.identify(CardoDevices.model(this, address), c.name, CardoDevices.isCardoAddress(address))
+            DialogRow(
+                title = c.name?.takeIf { it.isNotEmpty() } ?: address,
+                subtitle = listOfNotNull(cardo?.let { it.model ?: "Cardo" }, "not paired".takeIf { !c.paired }).joinToString(" · ").ifEmpty { null },
+                icon = R.drawable.ic_headset,
+                image = cardo?.let { CardoModel.photo(it.model) },
+                selected = address == current,
+            )
         }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.choose_headset)
-            .setItems(labels.toTypedArray()) { _, which ->
+        CardoDialog(this)
+            .title(R.string.choose_headset)
+            .centered()
+            .rows(rows, onClick = { which ->
                 service?.chooseTarget(choices[which].device, choices[which].name)
                 refreshHeadsetName()
-            }
-            .setNegativeButton(R.string.cancel, null)
+            })
+            .negative(getString(R.string.cancel))
             .show()
     }
 

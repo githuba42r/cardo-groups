@@ -35,4 +35,24 @@ object CardoModel {
         parse(name) == model -> model
         else -> "$model: $name"
     }
+
+    /**
+     * What a device in the headset picker is. The Bluetooth address only says "Cardo" (its vendor prefix); the model
+     * comes from one remembered for that address from an earlier connection, or else from a factory name such as
+     * "PT EDGE". Anything else Cardo-looking is a Cardo of unknown type.
+     */
+    fun identify(model: String?, name: String?, cardoAddress: Boolean): Identified? {
+        val known = model ?: parse(name)
+        if (known == null && !cardoAddress) return null
+        return Identified(known)
+    }
+
+    data class Identified(val model: String?)
+
+    /** The photo for a model, or null if there is none yet (the picker then shows the generic headset icon). */
+    fun photo(model: String?): Int? = when {
+        model == null -> null
+        model.contains("edge", ignoreCase = true) -> R.drawable.device_edge
+        else -> null
+    }
 }
